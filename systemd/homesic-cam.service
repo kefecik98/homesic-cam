@@ -1,0 +1,18 @@
+[Unit]
+Description=homesic-cam live city view
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=homesic
+SupplementaryGroups=video render
+# Holds CITY=, written by install.sh
+EnvironmentFile=/etc/homesic-cam.env
+Environment=YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp
+ExecStart=/usr/bin/python3 -u /opt/homesic-cam/homesic_cam.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+# Free live cams per city. Sources are tried top to bottom; the first that works plays.
+#
+# type = "hls"      url is an .m3u8 playlist
+# type = "dacast"   url is the content id of a public Dacast embed
+# type = "youtube"  url is a channel's /live page (NOT a watch?v= link: 24/7
+#                   streams restart about every 12 hours with a new video id)
+#
+# After any edit: python3 homesic_cam.py --city all --check
+
+[stlouis]
+name = "St. Louis"
+
+# Gateway Arch Park Foundation, https://www.archpark.org/visit/webcams
+[[stlouis.sources]]
+name = "Gateway Arch, west windows (downtown)"
+type = "dacast"
+url = "b44603d7-b221-fc91-5fa2-f9d35bf908f2-live-2c46c826-e173-5e74-db7f-ee319f0fb8a6"
+
+[[stlouis.sources]]
+name = "Gateway Arch, east windows (Mississippi River)"
+type = "dacast"
+url = "b44603d7-b221-fc91-5fa2-f9d35bf908f2-live-e263ea86-84e6-66eb-1b29-646a22389f14"
+
+[chicago]
+name = "Chicago"
+
+[[chicago.sources]]
+name = "Lakefront Live (skyline and Lake Michigan)"
+type = "youtube"
+url = "https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ/live"
+
+[[chicago.sources]]
+name = "ChicagoLoopLive (Wrigley Building and river)"
+type = "youtube"
+url = "https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg/live"
