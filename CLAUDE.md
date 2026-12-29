@@ -103,3 +103,11 @@ that is down, automatic updates, recovery from a Wi-Fi drop, and running for day
 player's firewall was only tested on its own on the St. Louis Pi, not with the player.
 Known gap: the stall check watches the stream, not the screen, so a hung VLC is
 only restarted at the end of the session.
+
+## Next
+
+- Add more cities, and look for more scenic, publicly available cameras for all of them.
+  Each must be free to watch without an account and offer H.264, ideally 1080p30: skyline,
+  river, lake or landmark views rather than traffic. A city needs at least two, so that
+  there is a fallback. They go in `app/cities.toml`, which the installer and the setup
+  page read; check them with `--city all --check`, then watch one on a frame.
