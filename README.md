@@ -1,8 +1,8 @@
 # homesic-cam
 
 A wall frame that shows a live, scenic view of one city. Plug it in and it
-boots, connects, and plays. Each frame is set to one city: `stlouis` or
-`chicago`. All streams are free and need no account.
+boots, connects, and plays. The city (`stlouis` or `chicago`), camera and Wi-Fi
+can be changed from a phone. All streams are free and need no account.
 
 ## Hardware
 
@@ -14,7 +14,8 @@ boots, connects, and plays. Each frame is set to one city: `stlouis` or
 ## Set up a frame
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)**, Bookworm or
-   newer. In its settings, enter your Wi-Fi details, a username, and enable SSH.
+   newer. In its settings, enter your Wi-Fi details and a username, and enable SSH
+   with your public key.
 2. Boot the Pi, copy this folder to it, and connect:
 
        scp -r homesic-cam <user>@<pi-address>:
@@ -29,7 +30,46 @@ boots, connects, and plays. Each frame is set to one city: `stlouis` or
 To rotate through all of the city's cams instead of staying on the first, add
 the seconds to spend on each: `sudo ./install.sh stlouis 60`.
 
-To change city, run `install.sh` again with the other name and reboot.
+The installer ends by printing the frame's hotspot name and password. Write them
+on a label on the frame. To see them again:
+
+    sudo python3 /opt/homesic-cam/homesic_setup.py --label
+
+To update a frame's software and keep its settings, copy the folder over again,
+run `sudo ./install.sh` without a city, and reboot.
+
+## Security
+
+`install.sh` also:
+
+- turns off SSH passwords, if your login has an SSH key. If it doesn't, it says so
+  and leaves them on; add one with `ssh-copy-id` and run it again.
+- blanks the Wi-Fi password, login hash and Raspberry Pi Connect key that Imager
+  leaves on the boot partition. The Pi still needs its Wi-Fi password, so a copy
+  only root can read stays on the card: if a frame is lost, change your Wi-Fi
+  password.
+- installs updates daily, except the kernel and firmware, where a power cut could stop
+  the Pi from booting. Update those by hand: `sudo apt update && sudo apt full-upgrade`.
+
+The setup page has no HTTPS, so only use it on a network you trust.
+
+## Change the city, camera or Wi-Fi from a phone
+
+**When the frame has no Wi-Fi**, such as in a new home, it shows instructions on
+its screen after about two minutes:
+
+1. Join the frame's own Wi-Fi network, `homesic-<hostname>`, with the password on
+   the label.
+2. The setup page usually opens by itself. If not, go to <http://10.42.0.1>.
+
+**When the frame is on your Wi-Fi**, the hotspot is off. From a phone on the same
+network, open `http://<hostname>.local` or the Pi's IP address. Saving asks for the
+same password.
+
+Only one Wi-Fi network is stored. A new one replaces it once the frame has
+connected; if it can't connect, it keeps the old one and says so. While the hotspot
+is on, the frame retries its saved Wi-Fi every five minutes, so it recovers by
+itself after a router restart.
 
 ## Overnight test
 
@@ -41,6 +81,7 @@ minutes until the next noon, then removes itself.
 ## Troubleshooting
 
     journalctl -u homesic-cam -f                  # what the frame is doing
+    journalctl -u homesic-cam-setup -f            # Wi-Fi, hotspot and setup page
     sudo systemctl start homesic-cam-update       # update yt-dlp now
     YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp \
         python3 /opt/homesic-cam/homesic_cam.py --city all --check

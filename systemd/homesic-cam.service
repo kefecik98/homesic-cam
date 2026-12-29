@@ -7,12 +7,32 @@ StartLimitIntervalSec=0
 [Service]
 User=homesic
 SupplementaryGroups=video render
-# Holds CITY= and ROTATE=, written by install.sh
-EnvironmentFile=/etc/homesic-cam.env
+# Holds CITY=, CAMERA= and ROTATE=, written by install.sh and the setup page
+EnvironmentFile=/etc/homesic-cam/settings.env
 Environment=YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp
 ExecStart=/usr/bin/python3 -u /opt/homesic-cam/homesic_cam.py
 Restart=always
 RestartSec=5
+
+# VLC and yt-dlp handle whatever the internet sends, so if one is hijacked, leave
+# it little to read or change. Not DevicePolicy= or ProtectClock=: VLC needs the
+# video devices, and the video and render groups already limit it to those.
+CacheDirectory=homesic-cam
+Environment=HOME=/var/cache/homesic-cam
+InaccessiblePaths=-/boot
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

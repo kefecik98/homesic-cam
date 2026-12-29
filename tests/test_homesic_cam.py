@@ -114,6 +114,23 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.order([False] * 4), (["a", "b"] * 2 + ["a"], [5, 15]))
 
 
+class CameraTest(unittest.TestCase):
+    sources = [{"name": n} for n in "abc"]
+
+    def names(self, wanted):
+        return "".join(s["name"] for s in cam.preferred_first(self.sources, wanted))
+
+    def test_chosen_camera_comes_first_and_the_rest_stay_as_fallbacks(self):
+        self.assertEqual(self.names("c"), "cab")
+
+    def test_no_choice_keeps_the_order(self):
+        self.assertEqual(self.names(""), "abc")
+
+    def test_camera_that_no_longer_exists_is_ignored(self):
+        with self.assertLogs(cam.log):
+            self.assertEqual(self.names("gone"), "abc")
+
+
 class RotateTest(unittest.TestCase):
     def rotate(self, results):
         """Names played and looked up by rotate() given play()'s results."""

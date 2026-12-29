@@ -206,6 +206,13 @@ def rotate(sources, seconds):
             time.sleep(RETRY_DELAYS[-1])
 
 
+def preferred_first(sources, name):
+    """Move the named source to the front; the rest stay as its fallbacks."""
+    if name and name not in [s["name"] for s in sources]:
+        log.warning("no camera called %r, using the usual order", name)
+    return sorted(sources, key=lambda s: s["name"] != name)
+
+
 def check(cities):
     """Resolve every source and confirm it is live. Returns the failure count."""
     failed = 0
@@ -225,6 +232,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--city", default=os.environ.get("CITY"),
                         choices=[*cities, "all"], help="defaults to $CITY")
+    parser.add_argument("--camera", metavar="NAME", default=os.environ.get("CAMERA"),
+                        help="the source to prefer, by its name in cities.toml; "
+                             "defaults to $CAMERA, or else the city's first")
     parser.add_argument("--rotate", type=int, metavar="SECONDS",
                         default=os.environ.get("ROTATE") or 0,
                         help="show every source in turn for this long, instead of "
@@ -242,7 +252,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # Turn systemd's SIGTERM into an exception so play() stops the player.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    sources = cities[args.city]["sources"]
+    sources = preferred_first(cities[args.city]["sources"], args.camera)
     if args.rotate > 0:
         rotate(sources, args.rotate)
     run(sources)

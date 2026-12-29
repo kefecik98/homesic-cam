@@ -1,0 +1,19 @@
+// Automatic updates for a frame. Installed to /etc/apt/apt.conf.d/ by install.sh.
+// Debian's own rules match nothing on 32-bit Raspberry Pi OS, whose packages come
+// from Raspbian and Raspberry Pi. Neither has a separate security-only source.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Raspbian,codename=${distro_codename}";
+    "origin=Raspberry Pi Foundation,codename=${distro_codename}";
+};
+// Losing power while these are written can stop the Pi from booting, so update
+// them by hand: sudo apt full-upgrade
+Unattended-Upgrade::Package-Blacklist {
+    "^linux-";
+    "^raspi-firmware";
+    "^rpi-eeprom";
+    "^firmware-";
+};
+Unattended-Upgrade::Automatic-Reboot "false";

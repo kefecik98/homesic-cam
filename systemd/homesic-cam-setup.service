@@ -1,0 +1,39 @@
+[Unit]
+Description=homesic-cam setup from a phone, and its hotspot
+Wants=NetworkManager.service
+After=NetworkManager.service
+StartLimitIntervalSec=0
+
+[Service]
+# So that network names with accents come through
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/python3 -u /opt/homesic-cam/homesic_setup.py
+Restart=always
+RestartSec=5
+# The picture matters more than this page.
+Nice=10
+CPUWeight=20
+TasksMax=40
+
+# It runs as root to change the Wi-Fi and restart the player, so take away the rest:
+# it may only listen on port 80, set the screen's font and write to its own folder.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SYS_TTY_CONFIG
+DevicePolicy=closed
+DeviceAllow=/dev/tty1 rw
+ReadWritePaths=/etc/homesic-cam
+InaccessiblePaths=-/boot
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
