@@ -73,6 +73,10 @@ interaction. Cities: `stlouis`, `chicago`.
   unattended-upgrades rules match nothing on it, hence `install/settings/52homesic-cam`.
 - yt-dlp and its folder belong to the `homesic-update` user. Never run anything from
   `/opt/homesic-cam/venv` as root: a bad release could use that to take over the Pi.
+- The repository, github.com/kefecik98/homesic-cam, is private. Each Pi downloads it with
+  its own read-only deploy key, `~/.ssh/homesic_repo`, and is updated with `git pull` and
+  `install.sh`. Nothing in it may be specific to one frame: the hotspot is named after the
+  hostname, and settings and passwords stay in `/etc/homesic-cam`.
 - Never log or raise an nmcli command: it can contain a Wi-Fi password.
 - The Pi has no clock battery, so HTTPS can fail at boot until the time syncs.
   The retry loop covers this.
@@ -90,9 +94,12 @@ Overnight on both frames (10+ hours, checked before the test's end): no crashes,
 reboots or throttling. Chicago's first cam ended at 05:49; the fallback took over in
 about 35 s and the frame went back to the first cam an hour later.
 
-Installed on the Chicago frame: the setup page, changing city and camera, and both
-sandboxes work, with the picture at 60 fps. Not yet tested on a Pi: the hotspot and
-changing Wi-Fi, the page's message about a camera that is down, automatic updates,
-recovery from a Wi-Fi drop, and running for days.
+Both frames were installed from GitHub, and the user reports that both work. An earlier
+version was checked in more detail on the Chicago frame: the setup page, changing city
+and camera, and both sandboxes worked, with the picture at 60 fps.
+
+Not yet confirmed on a Pi: the hotspot and changing Wi-Fi, the messages about a camera
+that is down, automatic updates, recovery from a Wi-Fi drop, and running for days. The
+player's firewall was only tested on its own on the St. Louis Pi, not with the player.
 Known gap: the stall check watches the stream, not the screen, so a hung VLC is
 only restarted at the end of the session.

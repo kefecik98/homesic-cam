@@ -14,15 +14,25 @@ can be changed from a phone. All streams are free and need no account.
 ## Set up a frame
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)**, Bookworm or
-   newer. In its settings, enter your Wi-Fi details and a username, and enable SSH
-   with your public key.
-2. Boot the Pi, connect to it, and download this repository:
+   newer. In its settings, enter your Wi-Fi details, a username and a hostname, and
+   enable SSH with your public key. The frame's hotspot and web address are named after
+   the hostname, so give each frame its own, up to 24 characters.
+2. Boot the Pi, connect to it, and make a key for downloading this private repository:
 
        ssh <user>@<pi-address>
        sudo apt-get update && sudo apt-get install -y git
-       git clone <this repository's URL> ~/homesic-cam
+       ssh-keygen -t ed25519 -N "" -f ~/.ssh/homesic_repo -C "$(hostname)"
+       cat ~/.ssh/homesic_repo.pub
 
-3. Install for one city, then reboot:
+   On GitHub, add the line it prints under the repository's Settings → Deploy keys, and
+   leave "Allow write access" off. Each Pi needs its own key. If a frame is lost, delete
+   its key there.
+3. Download the repository:
+
+       git clone -c core.sshCommand="ssh -i ~/.ssh/homesic_repo -o IdentitiesOnly=yes" \
+           git@github.com:kefecik98/homesic-cam.git ~/homesic-cam
+
+4. Install for one city, then reboot:
 
        cd ~/homesic-cam
        sudo install/install.sh stlouis
@@ -50,7 +60,7 @@ it to, because it lets you open a shell on a device in their home.
 ## Start over on a Pi
 
 This deletes the software, its settings and the hotspot password, but not the Pi's
-Wi-Fi or SSH keys. Then set the frame up again from step 2. The hotspot gets a new
+Wi-Fi or SSH keys. Then set the frame up again from step 3. The hotspot gets a new
 password, so its label changes.
 
     sudo systemctl stop 'homesic-cam*'
@@ -105,12 +115,15 @@ in about two minutes, and again wherever it is next plugged in:
 
     sudo python3 /opt/homesic-cam/homesic_setup.py --forget-wifi
 
+This also cuts off SSH and Raspberry Pi Connect until the frame is on a new network, so
+do it last.
+
 ## Overnight test
 
     sudo tests/overnight-test.sh
 
-Records frame rate, temperature, power and errors in `/var/log/homesic-overnight.csv` every 10
-minutes until the next noon, then removes itself.
+Records frame rate, temperature, power and errors in `/var/log/homesic-overnight.csv`
+every 10 minutes until the next noon, then removes itself.
 
 ## Troubleshooting
 
