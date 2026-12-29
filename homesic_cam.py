@@ -23,9 +23,10 @@ log = logging.getLogger("homesic-cam")
 CITIES_FILE = Path(__file__).resolve().with_name("cities.toml")
 USER_AGENT = "Mozilla/5.0 (X11; Linux) homesic-cam"
 
-# The Pi Zero W decodes H.264 only, up to 1080p30, and its CPU cannot scale or
-# decode video. Every YouTube format picked here must stay H.264 (avc1).
-YOUTUBE_FORMAT = "b[vcodec^=avc1][height<=480]"
+# The Pi Zero W's hardware decodes H.264 only, and its CPU cannot take over, so
+# every format picked here must stay H.264 (avc1). 1080p60 is beyond the rated
+# 1080p30 but measured fine; if frames start dropping, lower this to 720.
+YOUTUBE_FORMAT = "b[vcodec^=avc1][height<=1080]"
 
 CHECK_EVERY = 60  # seconds between checks that the stream is still advancing
 MAX_BAD_CHECKS = 3  # consecutive failed checks before the player is restarted
@@ -59,14 +60,17 @@ def resolve(source):
             raise RuntimeError(f"no stream from Dacast: {answer}")
         return answer["hls"]
     if kind == "youtube":
+        wanted = "is_live"
+        if title := source.get("title"):
+            wanted += f" & title*='{title}'"
         result = subprocess.run(
             [os.environ.get("YT_DLP", "yt-dlp"), "--no-warnings", "--no-playlist",
-             "--match-filters", "is_live", "-f", YOUTUBE_FORMAT, "-g", url],
+             "--match-filters", wanted, "-f", YOUTUBE_FORMAT, "-g", url],
             capture_output=True, text=True, timeout=240,  # slow on a Zero W
         )
         lines = result.stdout.split()
         if result.returncode or not lines:
-            raise RuntimeError(result.stderr.strip()[-300:] or "channel is not live")
+            raise RuntimeError(result.stderr.strip()[-300:] or "no matching live stream")
         return lines[0]
     raise ValueError(f"unknown source type {kind!r}")
 
@@ -91,7 +95,9 @@ def playlist_text(url):
 
 
 def player_command(url):
-    default = "cvlc --no-audio --no-osd --no-video-title-show --fullscreen --play-and-exit"
+    # --quiet: VLC otherwise logs a harmless HTTP/2 error every second or two, which
+    # buries this script's messages and wears the SD card.
+    default = "cvlc --quiet --no-audio --no-osd --no-video-title-show --fullscreen --play-and-exit"
     return shlex.split(os.environ.get("PLAYER") or default) + [url]
 
 

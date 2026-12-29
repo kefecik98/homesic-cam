@@ -31,12 +31,13 @@ interaction. Cities: `stlouis`, `chicago`.
 
 - The Zero W is ARMv6, single core, 512 MB. No browser, no desktop, no Docker,
   and many prebuilt ARM binaries (Deno, for one) won't run.
-- It must decode in hardware: H.264 only, 1080p30 at most. No VP9, AV1 or
-  HEVC, and no ffmpeg filters or re-encoding.
+- It must decode in hardware: H.264 only. No VP9, AV1 or HEVC, and no ffmpeg
+  filters or re-encoding. Rated for 1080p30; 1080p60 measured fine (see Status).
 - VLC draws straight to the screen (DRM), without X or Wayland. The Raspberry Pi
   OS build of VLC includes the `drm_vout` plugin.
 - YouTube 24/7 streams restart about every 12 hours with a new video id, so
-  store the channel's `/live` URL, never a `watch?v=` link.
+  store the channel's `/live` URL, never a `watch?v=` link. For a channel with
+  many streams (EarthCam), use `/streams` plus `title`.
 - YouTube playlist URLs expire after about 6 hours, hence `MAX_SESSION`.
 - yt-dlp comes from pip because the apt version is too old for YouTube. It
   currently finds live HLS formats without a JavaScript runtime. If that
@@ -46,6 +47,13 @@ interaction. Cities: `stlouis`, `chicago`.
 
 ## Status (2026-12-28)
 
-Streams and playback loop tested on a desktop. Not yet run on a Pi: `install.sh`,
-VLC output and hardware decoding, and CPU load are unverified. Update this
-section after the first hardware test.
+First run on a real Zero W worked: `install.sh`, start at boot, and smooth 720p
+playback. VLC logged "Using DRM Video Accel for hardware decoding" and averaged
+about a quarter of the CPU.
+
+Chicago's YouTube feeds at 1080p60 showed 60 frames a second with none lost and
+38-51% CPU, in 30-second tests. No 1080p30 version of them exists.
+
+Not yet tested on the Pi: recovery from a Wi-Fi drop, and running for days.
+Known gap: the stall check watches the stream, not the screen, so a hung VLC is
+only restarted at the end of the session.

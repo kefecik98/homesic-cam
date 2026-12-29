@@ -4,6 +4,8 @@
 # type = "dacast"   url is the content id of a public Dacast embed
 # type = "youtube"  url is a channel's /live page (NOT a watch?v= link: 24/7
 #                   streams restart about every 12 hours with a new video id)
+#                   For a channel with many live streams, use its /streams page
+#                   and set title = "..." to text in the wanted stream's title.
 #
 # After any edit: python3 homesic_cam.py --city all --check
 
@@ -25,11 +27,17 @@ url = "b44603d7-b221-fc91-5fa2-f9d35bf908f2-live-e263ea86-84e6-66eb-1b29-646a223
 name = "Chicago"
 
 [[chicago.sources]]
+name = "ChicagoLoopLive (Wrigley Building and river)"
+type = "youtube"
+url = "https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg/live"
+
+[[chicago.sources]]
 name = "Lakefront Live (skyline and Lake Michigan)"
 type = "youtube"
 url = "https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ/live"
 
 [[chicago.sources]]
-name = "ChicagoLoopLive (Wrigley Building and river)"
+name = "EarthCam Skydeck (view from Willis Tower)"
 type = "youtube"
-url = "https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg/live"
+url = "https://www.youtube.com/channel/UC6qrG3W8SMK0jior2olka3g/streams"
+title = "Chicago Skydeck"

@@ -23,7 +23,27 @@ class CitiesTest(unittest.TestCase):
             for source in city["sources"]:
                 self.assertIn(source["type"], ("hls", "dacast", "youtube"))
                 if source["type"] == "youtube":
-                    self.assertTrue(source["url"].endswith("/live"))
+                    page = "/streams" if "title" in source else "/live"
+                    self.assertTrue(source["url"].endswith(page))
+
+
+class YouTubeTest(unittest.TestCase):
+    def filters(self, source, stdout="https://x/index.m3u8\n"):
+        done = mock.Mock(returncode=0, stdout=stdout, stderr="")
+        with mock.patch.object(cam.subprocess, "run", return_value=done) as run:
+            cam.resolve({"type": "youtube", "url": "u", **source})
+        command = run.call_args.args[0]
+        return command[command.index("--match-filters") + 1]
+
+    def test_only_live_streams_are_accepted(self):
+        self.assertEqual(self.filters({}), "is_live")
+
+    def test_title_picks_one_stream_from_a_channel(self):
+        self.assertEqual(self.filters({"title": "Sky"}), "is_live & title*='Sky'")
+
+    def test_no_match_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            self.filters({}, stdout="")
 
 
 class PlaylistTest(unittest.TestCase):

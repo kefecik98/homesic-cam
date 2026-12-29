@@ -35,6 +35,13 @@ To change city, run `install.sh` again with the other name and reboot.
     YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp \
         python3 /opt/homesic-cam/homesic_cam.py --city all --check
 
+VLC's own messages are silenced. To see them, stop the frame and run VLC by hand:
+
+    sudo systemctl stop homesic-cam
+    sudo -u homesic env CITY=stlouis PLAYER="cvlc --no-audio --play-and-exit" \
+        YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp \
+        python3 /opt/homesic-cam/homesic_cam.py
+
 If Chicago stops working but St. Louis is fine, update yt-dlp first.
 
 ## Streams
@@ -42,7 +49,7 @@ If Chicago stops working but St. Louis is fine, update yt-dlp first.
 | City | First choice | Fallback |
 |---|---|---|
 | St. Louis | [Gateway Arch](https://www.archpark.org/visit/webcams), west windows (downtown) | Gateway Arch, east windows (river) |
-| Chicago | [Lakefront Live](https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ) | [ChicagoLoopLive](https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg) |
+| Chicago | [ChicagoLoopLive](https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg) (Wrigley Building) | [Lakefront Live](https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ), then [EarthCam Skydeck](https://www.youtube.com/channel/UC6qrG3W8SMK0jior2olka3g) |
 
 The cameras belong to their operators. This plays them outside the operators'
 own players, which YouTube's terms do not allow without permission. Get
