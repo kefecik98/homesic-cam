@@ -114,5 +114,41 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.order([False] * 4), (["a", "b"] * 2 + ["a"], [5, 15]))
 
 
+class RotateTest(unittest.TestCase):
+    def rotate(self, results):
+        """Names played and looked up by rotate() given play()'s results."""
+        sources = [{"name": n} for n in "abc"]
+        results = iter([*results, Stop()])
+        played, looked_up = [], []
+
+        def play(name, _):
+            played.append(name)
+            result = next(results)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        def resolve(source):
+            looked_up.append(source["name"])
+            return source["name"]
+
+        with mock.patch.object(cam, "resolve", side_effect=resolve), \
+                mock.patch.object(cam, "play", side_effect=play), \
+                mock.patch.object(cam.time, "sleep") as sleep, \
+                self.assertLogs(cam.log), self.assertRaises(Stop):
+            cam.rotate(sources, 60)
+        return "".join(played), "".join(looked_up), sleep.call_count
+
+    def test_cycles_and_looks_each_link_up_once(self):
+        self.assertEqual(self.rotate([True] * 6), ("abcabca", "abc", 0))
+
+    def test_failed_source_is_left_out_of_the_next_round(self):
+        played, _, _ = self.rotate([True, False, True, True, True])
+        self.assertEqual(played, "abcaca")
+
+    def test_waits_then_tries_all_again_when_everything_fails(self):
+        self.assertEqual(self.rotate([False] * 3), ("abca", "abca", 1))
+
+
 if __name__ == "__main__":
     unittest.main()

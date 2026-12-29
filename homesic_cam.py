@@ -35,6 +35,8 @@ MAX_SESSION = 5 * 3600
 # On a fallback source, retry the preferred one this often.
 FALLBACK_SESSION = 3600
 RETRY_DELAYS = (5, 15, 30, 60)  # seconds, after every source has failed
+PLAYER_START = 8  # seconds VLC takes to show a picture on a Zero W
+SKIP_FAILED = 600  # when rotating, leave a failed source out for this long
 
 
 def load_cities(path=CITIES_FILE):
@@ -173,6 +175,37 @@ def run(sources):
             time.sleep(delay)
 
 
+def rotate(sources, seconds):
+    """Show each source in turn for about this many seconds, forever."""
+    links = {}  # source name -> (url, when to look it up again)
+    skip_until = {}
+    while True:
+        shown = False
+        for source in sources:
+            name = source["name"]
+            if time.monotonic() < skip_until.get(name, 0):
+                continue
+            try:
+                # Looking up a YouTube link is slow on a Zero W, so reuse it.
+                url, expires = links.get(name, (None, 0))
+                if not url or time.monotonic() > expires:
+                    log.info("connecting to %s", name)
+                    url = resolve(source)
+                    links[name] = (url, time.monotonic() + MAX_SESSION)
+                log.info("playing %s", name)
+                if not play(url, seconds + PLAYER_START):
+                    raise RuntimeError("stopped early")
+                shown = True
+            except Exception as error:
+                log.warning("%s failed: %s", name, error)
+                links.pop(name, None)
+                skip_until[name] = time.monotonic() + SKIP_FAILED
+        if not shown:
+            log.warning("no source is working, retrying in %s s", RETRY_DELAYS[-1])
+            skip_until.clear()
+            time.sleep(RETRY_DELAYS[-1])
+
+
 def check(cities):
     """Resolve every source and confirm it is live. Returns the failure count."""
     failed = 0
@@ -192,6 +225,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--city", default=os.environ.get("CITY"),
                         choices=[*cities, "all"], help="defaults to $CITY")
+    parser.add_argument("--rotate", type=int, metavar="SECONDS",
+                        default=os.environ.get("ROTATE") or 0,
+                        help="show every source in turn for this long, instead of "
+                             "using them as fallbacks; defaults to $ROTATE")
     parser.add_argument("--check", action="store_true",
                         help="test that the city's streams are live, then exit")
     args = parser.parse_args()
@@ -205,7 +242,10 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # Turn systemd's SIGTERM into an exception so play() stops the player.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    run(cities[args.city]["sources"])
+    sources = cities[args.city]["sources"]
+    if args.rotate > 0:
+        rotate(sources, args.rotate)
+    run(sources)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,17 @@ boots, connects, and plays. Each frame is set to one city: `stlouis` or
        sudo ./install.sh stlouis
        sudo reboot
 
+To rotate through all of the city's cams instead of staying on the first, add
+the seconds to spend on each: `sudo ./install.sh stlouis 60`.
+
 To change city, run `install.sh` again with the other name and reboot.
+
+## Overnight test
+
+    sudo ./overnight-test.sh
+
+Records frame rate, temperature, power and errors in `~/overnight.csv` every 10
+minutes until the next noon, then removes itself.
 
 ## Troubleshooting
 

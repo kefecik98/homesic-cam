@@ -15,7 +15,8 @@ interaction. Cities: `stlouis`, `chicago`.
 - `homesic_cam.py`: resolves a source to an HLS URL, runs VLC, watches for
   stalls, falls back to the next source. Standard library only.
 - `cities.toml`: the streams for each city, in order of preference.
-- `install.sh <city>`: sets up the Pi. Writes the city to `/etc/homesic-cam.env`
+- `install.sh <city> [seconds]`: sets up the Pi. Writes `CITY` and `ROTATE` (0 =
+  stay on the first working cam) to `/etc/homesic-cam.env`
   and installs to `/opt/homesic-cam`.
 - `systemd/`: the player service, and a weekly yt-dlp update timer.
 
