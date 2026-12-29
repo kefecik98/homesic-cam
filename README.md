@@ -49,7 +49,7 @@ If the YouTube cams stop working but the Gateway Arch is fine, update yt-dlp fir
 | City | First choice | Fallback |
 |---|---|---|
 | St. Louis | [Gateway Arch](https://www.archpark.org/visit/webcams), west windows (downtown) | [FOX 2](https://www.youtube.com/channel/UClMs26ViHFMy7MS897Alcxw) Ballpark Village and Busch Stadium, then [Virtual Railfan](https://www.youtube.com/channel/UCOIkT9bq-1N2BvrsBjhNlag) riverfront and MacArthur Bridge |
-| Chicago | [ChicagoLoopLive](https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg) (Wrigley Building) | [Lakefront Live](https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ), then [EarthCam Skydeck](https://www.youtube.com/channel/UC6qrG3W8SMK0jior2olka3g) |
+| Chicago | [Lakefront Live](https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ) (Lake Shore Drive) | [ChicagoLoopLive](https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg) (Wrigley Building), then [EarthCam Skydeck](https://www.youtube.com/channel/UC6qrG3W8SMK0jior2olka3g) |
 
 The cameras belong to their operators. This plays them outside the operators'
 own players, which YouTube's terms do not allow without permission. Get

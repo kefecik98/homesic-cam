@@ -36,14 +36,14 @@ title = "Saint Louis.*East"
 name = "Chicago"
 
 [[chicago.sources]]
-name = "ChicagoLoopLive (Wrigley Building and river)"
-type = "youtube"
-url = "https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg/live"
-
-[[chicago.sources]]
 name = "Lakefront Live (skyline and Lake Michigan)"
 type = "youtube"
 url = "https://www.youtube.com/channel/UCKrTulUx22nWscKWpQarAOQ/live"
+
+[[chicago.sources]]
+name = "ChicagoLoopLive (Wrigley Building and river)"
+type = "youtube"
+url = "https://www.youtube.com/channel/UCj0wW84FJvt3i_gAI8RdRkg/live"
 
 [[chicago.sources]]
 name = "EarthCam Skydeck (view from Willis Tower)"

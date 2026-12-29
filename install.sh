@@ -45,4 +45,7 @@ systemctl daemon-reload
 systemctl disable getty@tty1.service
 systemctl enable homesic-cam.service homesic-cam-update.timer
 
+# Without this, cutting the power soon after can leave the new files empty.
+sync
+
 echo "Done. Reboot to start the $city frame: sudo reboot"
