@@ -62,9 +62,10 @@ def resolve(source):
     if kind == "youtube":
         wanted = "is_live"
         if title := source.get("title"):
-            wanted += f" & title*='{title}'"
+            wanted += f" & title~='{title}'"
         result = subprocess.run(
             [os.environ.get("YT_DLP", "yt-dlp"), "--no-warnings", "--no-playlist",
+             "--playlist-items", "1:60",  # live streams are listed first
              "--match-filters", wanted, "-f", YOUTUBE_FORMAT, "-g", url],
             capture_output=True, text=True, timeout=240,  # slow on a Zero W
         )

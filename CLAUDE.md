@@ -25,7 +25,7 @@ interaction. Cities: `stlouis`, `chicago`.
     python3 homesic_cam.py --city all --check     # are the real streams live?
     PLAYER=mpv python3 homesic_cam.py --city stlouis   # watch on a desktop
 
-`--check` and Chicago need `yt-dlp` on PATH, or its path in `$YT_DLP`.
+`--check` and every YouTube source need `yt-dlp` on PATH, or its path in `$YT_DLP`.
 
 ## Constraints that shape the code
 
@@ -37,7 +37,7 @@ interaction. Cities: `stlouis`, `chicago`.
   OS build of VLC includes the `drm_vout` plugin.
 - YouTube 24/7 streams restart about every 12 hours with a new video id, so
   store the channel's `/live` URL, never a `watch?v=` link. For a channel with
-  many streams (EarthCam), use `/streams` plus `title`.
+  many streams (EarthCam, FOX 2), use `/streams` plus `title`.
 - YouTube playlist URLs expire after about 6 hours, hence `MAX_SESSION`.
 - yt-dlp comes from pip because the apt version is too old for YouTube. It
   currently finds live HLS formats without a JavaScript runtime. If that

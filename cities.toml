@@ -5,7 +5,7 @@
 # type = "youtube"  url is a channel's /live page (NOT a watch?v= link: 24/7
 #                   streams restart about every 12 hours with a new video id)
 #                   For a channel with many live streams, use its /streams page
-#                   and set title = "..." to text in the wanted stream's title.
+#                   and set title = "..." to a regex matching one stream's title.
 #
 # After any edit: python3 homesic_cam.py --city all --check
 
@@ -18,10 +18,19 @@ name = "Gateway Arch, west windows (downtown)"
 type = "dacast"
 url = "b44603d7-b221-fc91-5fa2-f9d35bf908f2-live-2c46c826-e173-5e74-db7f-ee319f0fb8a6"
 
+# FOX 2 St. Louis
 [[stlouis.sources]]
-name = "Gateway Arch, east windows (Mississippi River)"
-type = "dacast"
-url = "b44603d7-b221-fc91-5fa2-f9d35bf908f2-live-e263ea86-84e6-66eb-1b29-646a22389f14"
+name = "Ballpark Village and Busch Stadium"
+type = "youtube"
+url = "https://www.youtube.com/channel/UClMs26ViHFMy7MS897Alcxw/streams"
+title = "BPV Stadium"
+
+# Virtual Railfan. Their other St. Louis cam (PTZ - West) is for paying members.
+[[stlouis.sources]]
+name = "Riverfront and MacArthur Bridge"
+type = "youtube"
+url = "https://www.youtube.com/channel/UCOIkT9bq-1N2BvrsBjhNlag/streams"
+title = "Saint Louis.*East"
 
 [chicago]
 name = "Chicago"

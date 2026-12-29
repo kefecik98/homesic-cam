@@ -39,7 +39,7 @@ class YouTubeTest(unittest.TestCase):
         self.assertEqual(self.filters({}), "is_live")
 
     def test_title_picks_one_stream_from_a_channel(self):
-        self.assertEqual(self.filters({"title": "Sky"}), "is_live & title*='Sky'")
+        self.assertEqual(self.filters({"title": "Sky"}), "is_live & title~='Sky'")
 
     def test_no_match_is_an_error(self):
         with self.assertRaises(RuntimeError):
