@@ -18,6 +18,8 @@ RestartSec=5
 # it little to read or change. Not DevicePolicy= or ProtectClock=: VLC needs the
 # video devices, and the video and render groups already limit it to those.
 CacheDirectory=homesic-cam
+# Holds status.json, for the setup page
+RuntimeDirectory=homesic-cam
 Environment=HOME=/var/cache/homesic-cam
 InaccessiblePaths=-/boot
 CapabilityBoundingSet=

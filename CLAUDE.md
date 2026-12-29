@@ -9,16 +9,21 @@ interaction. Cities: `stlouis`, `chicago`.
 - One city at a time. City, camera and Wi-Fi are changed from a phone, on the page
   served by `homesic_setup.py`. No other UI.
 - Store only the latest Wi-Fi network. The setup hotspot is always password-protected.
+- The setup page has no HTTPS, so no password may cross the home network: there it only
+  changes the camera or starts the hotspot. Wi-Fi is changed on the hotspot.
 - Streams must be free: no paid services, trials, accounts or API keys.
 - Must recover unattended from Wi-Fi loss, dead streams and power cuts.
 
 ## Layout
 
 - `homesic_cam.py`: resolves a source to an HLS URL, runs VLC, watches for
-  stalls, falls back to the next source. Standard library only.
+  stalls, falls back to the next source. Standard library only. Writes what is playing
+  and what is down to `/run/homesic-cam/status.json`, which the setup page shows.
 - `homesic_setup.py`: runs as root. Serves the setup page on port 80, and starts a
-  hotspot (`homesic-<hostname>`, 10.42.0.1) after 90 s offline, stopping it every 5
-  minutes to retry the saved Wi-Fi. Its password is in `/etc/homesic-cam/password`.
+  hotspot (`homesic-<hostname>`, 10.42.0.1) after 90 s offline or when asked to on the
+  page. After 5 minutes without a visit it goes back to the saved Wi-Fi. Its password is in `/etc/homesic-cam/password`.
+- `scrub_imager.py`: run by `install.sh` to blank the credentials Raspberry Pi Imager
+  leaves behind.
 - `cities.toml`: the streams for each city, in order of preference.
 - `install.sh <city> [seconds]`: sets up the Pi, or updates it and keeps its
   settings if run without a city. Installs to `/opt/homesic-cam`. Settings are in
@@ -54,8 +59,8 @@ interaction. Cities: `stlouis`, `chicago`.
 - The Zero W has one radio. A hotspot alongside Wi-Fi would have to share its
   channel and bandwidth with the stream, so they take turns.
 - Raspberry Pi OS Trixie stores Wi-Fi through netplan (`/etc/netplan/90-NM-*`), and
-  Imager leaves a copy of the password in `/boot/firmware/network-config` and
-  `/var/lib/cloud`. Change networks with nmcli only; `install.sh` blanks the copies and
+  Imager leaves copies of the password in `/boot/firmware/network-config`,
+  `/var/lib/cloud` and `/var/log/cloud-init.log`. Change networks with nmcli only; `install.sh` blanks the copies and
   turns cloud-init off so that it can't bring the old one back.
 - Both services are sandboxed in their unit files. A new file, device or privilege
   they need must be allowed there, or it fails only on the Pi. `homesic_setup.py`
@@ -79,9 +84,9 @@ Overnight on both frames (10+ hours, checked before the test's end): no crashes,
 reboots or throttling. Chicago's first cam ended at 05:49; the fallback took over in
 about 35 s and the frame went back to the first cam an hour later.
 
-Run on the Pi as a normal user, with most of the sandbox: the setup page, camera
-lookups, and VLC starting. Not yet tested on the Pi: the installed setup service
-(hotspot, changing Wi-Fi), VLC drawing to the screen inside the sandbox, automatic
-updates, recovery from a Wi-Fi drop, and running for days.
+Installed on the Chicago frame: the setup page, changing city and camera, and both
+sandboxes work, with the picture at 60 fps. Not yet tested on a Pi: the hotspot and
+changing Wi-Fi, the page's message about a camera that is down, automatic updates,
+recovery from a Wi-Fi drop, and running for days.
 Known gap: the stall check watches the stream, not the screen, so a hung VLC is
 only restarted at the end of the session.

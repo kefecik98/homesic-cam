@@ -5,6 +5,7 @@ Standard library only; needs Python 3.11+, VLC, and yt-dlp for YouTube sources.
 """
 
 import argparse
+import functools
 import json
 import logging
 import os
@@ -114,15 +115,17 @@ def stop(process):
             process.wait()
 
 
-def play(url, max_seconds):
+def play(url, max_seconds, started=lambda: None):
     """Run the player until it exits, the stream stalls, or max_seconds pass.
 
+    Calls started() once the stream has proved to be live and the player is running.
     Returns True if the session ran its full length.
     """
     playlist = media_playlist(url)
     last = playlist_text(playlist)
     process = subprocess.Popen(player_command(url))
     try:
+        started()
         deadline = time.monotonic() + max_seconds
         bad = 0
         while (left := deadline - time.monotonic()) > 0:
@@ -147,18 +150,35 @@ def play(url, max_seconds):
         stop(process)
 
 
-def run(sources):
+def write_status(view, playing=None, down=()):
+    """Tell the setup page what is on. systemd provides the folder, in memory."""
+    folder = os.environ.get("RUNTIME_DIRECTORY")
+    if not folder:
+        return
+    try:
+        new = Path(folder, "status.new")
+        new.write_text(json.dumps({"view": view, "playing": playing, "down": sorted(down)}))
+        new.replace(Path(folder, "status.json"))
+    except OSError as error:
+        log.warning("could not write the status: %s", error)
+
+
+def run(sources, report=lambda playing=None, down=(): None):
     failures = 0
     index = 0
+    down = set()  # names of the sources that failed when last tried
     while True:
         source = sources[index]
         healthy = False
+        down.discard(source["name"])
+        report(down=down)
         try:
             log.info("connecting to %s", source["name"])
             url = resolve(source)
             log.info("playing %s", source["name"])
             started = time.monotonic()
-            completed = play(url, FALLBACK_SESSION if index else MAX_SESSION)
+            completed = play(url, FALLBACK_SESSION if index else MAX_SESSION,
+                             lambda: report(source["name"], down))
             # A stream that ran for a while and then dropped is worth
             # reconnecting to; one that died at once is not.
             healthy = completed or time.monotonic() - started > 600
@@ -167,6 +187,8 @@ def run(sources):
         if healthy:
             index = failures = 0
             continue
+        down.add(source["name"])
+        report(down=down)
         index = (index + 1) % len(sources)
         if index == 0:
             delay = RETRY_DELAYS[min(failures, len(RETRY_DELAYS) - 1)]
@@ -175,7 +197,7 @@ def run(sources):
             time.sleep(delay)
 
 
-def rotate(sources, seconds):
+def rotate(sources, seconds, report=lambda playing=None, down=(): None):
     """Show each source in turn for about this many seconds, forever."""
     links = {}  # source name -> (url, when to look it up again)
     skip_until = {}
@@ -193,7 +215,8 @@ def rotate(sources, seconds):
                     url = resolve(source)
                     links[name] = (url, time.monotonic() + MAX_SESSION)
                 log.info("playing %s", name)
-                if not play(url, seconds + PLAYER_START):
+                down = {n for n, end in skip_until.items() if time.monotonic() < end}
+                if not play(url, seconds + PLAYER_START, lambda: report(name, down)):
                     raise RuntimeError("stopped early")
                 shown = True
             except Exception as error:
@@ -201,6 +224,7 @@ def rotate(sources, seconds):
                 links.pop(name, None)
                 skip_until[name] = time.monotonic() + SKIP_FAILED
         if not shown:
+            report(down=skip_until)
             log.warning("no source is working, retrying in %s s", RETRY_DELAYS[-1])
             skip_until.clear()
             time.sleep(RETRY_DELAYS[-1])
@@ -253,9 +277,13 @@ def main():
     # Turn systemd's SIGTERM into an exception so play() stops the player.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     sources = preferred_first(cities[args.city]["sources"], args.camera)
+    # The view is written the way the setup page writes it.
+    camera = "*" if args.rotate > 0 else sources[0]["name"]
+    report = functools.partial(write_status, f"{args.city}|{camera}")
+    report()
     if args.rotate > 0:
-        rotate(sources, args.rotate)
-    run(sources)
+        rotate(sources, args.rotate, report)
+    run(sources, report)
 
 
 if __name__ == "__main__":

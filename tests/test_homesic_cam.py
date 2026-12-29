@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -78,6 +80,13 @@ class PlayTest(unittest.TestCase):
     def test_healthy_stream_plays_to_the_end_of_the_session(self):
         self.assertTrue(self.play("sh -c 'sleep 30'", self.advancing(), 0.5))
 
+    def test_dead_stream_is_never_reported_as_started(self):
+        started = mock.Mock()
+        with mock.patch.object(cam, "fetch", return_value=LIVE + "#EXT-X-ENDLIST"), \
+                self.assertRaises(RuntimeError):
+            cam.play("u", 5, started)
+        started.assert_not_called()
+
     def test_player_exit_is_noticed(self):
         self.assertFalse(self.play("false", self.advancing(), 5))
 
@@ -93,19 +102,37 @@ class RunTest(unittest.TestCase):
         tried = []
         results = iter([*results, Stop()])
 
-        def play(name, _):
+        def play(name, _, started):
             tried.append(name)
             result = next(results)
             if isinstance(result, BaseException):
                 raise result
+            started()
             return result
 
         with mock.patch.object(cam, "resolve", side_effect=lambda s: s["name"]), \
                 mock.patch.object(cam, "play", side_effect=play), \
                 mock.patch.object(cam.time, "sleep") as sleep, \
                 self.assertLogs(cam.log), self.assertRaises(Stop):
-            cam.run(sources)
+            cam.run(sources, self.report)
         return tried, [c.args[0] for c in sleep.call_args_list]
+
+    def setUp(self):
+        self.reports = []
+
+    def report(self, playing=None, down=()):
+        self.reports.append((playing, "".join(sorted(down))))
+
+    def test_reports_a_camera_that_is_down_and_what_plays_instead(self):
+        self.order([RuntimeError("down"), True])
+        self.assertEqual(self.reports, [
+            (None, ""), (None, "a"),  # a is never called playing
+            (None, "a"), ("b", "a"),  # b plays instead
+            (None, "")])  # an hour later, a again
+
+    def test_reports_when_nothing_works(self):
+        self.order([False, False])
+        self.assertIn((None, "ab"), self.reports)
 
     def test_falls_back_then_returns_to_preferred(self):
         self.assertEqual(self.order([RuntimeError("down"), True]), (["a", "b", "a"], []))
@@ -138,11 +165,12 @@ class RotateTest(unittest.TestCase):
         results = iter([*results, Stop()])
         played, looked_up = [], []
 
-        def play(name, _):
+        def play(name, _, started):
             played.append(name)
             result = next(results)
             if isinstance(result, BaseException):
                 raise result
+            started()
             return result
 
         def resolve(source):
@@ -153,8 +181,22 @@ class RotateTest(unittest.TestCase):
                 mock.patch.object(cam, "play", side_effect=play), \
                 mock.patch.object(cam.time, "sleep") as sleep, \
                 self.assertLogs(cam.log), self.assertRaises(Stop):
-            cam.rotate(sources, 60)
+            cam.rotate(sources, 60, self.report)
         return "".join(played), "".join(looked_up), sleep.call_count
+
+    def setUp(self):
+        self.reports = []
+
+    def report(self, playing=None, down=()):
+        self.reports.append((playing, "".join(sorted(down))))
+
+    def test_reports_what_is_skipped(self):
+        self.rotate([True, False, True, True])
+        self.assertEqual(self.reports, [("a", ""), ("b", ""), ("c", "b"), ("a", "b")])
+
+    def test_reports_when_nothing_works(self):
+        self.rotate([False] * 3)
+        self.assertIn((None, "abc"), self.reports)
 
     def test_cycles_and_looks_each_link_up_once(self):
         self.assertEqual(self.rotate([True] * 6), ("abcabca", "abc", 0))
@@ -165,6 +207,19 @@ class RotateTest(unittest.TestCase):
 
     def test_waits_then_tries_all_again_when_everything_fails(self):
         self.assertEqual(self.rotate([False] * 3), ("abca", "abca", 1))
+
+
+class StatusTest(unittest.TestCase):
+    def test_goes_to_the_folder_from_systemd_and_nowhere_without_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.dict(os.environ, RUNTIME_DIRECTORY=folder):
+                cam.write_status("chicago|x", "y", {"x"})
+            self.assertEqual(json.loads(Path(folder, "status.json").read_text()),
+                             {"view": "chicago|x", "playing": "y", "down": ["x"]})
+            self.assertEqual(os.listdir(folder), ["status.json"])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("RUNTIME_DIRECTORY", None)
+            cam.write_status("chicago|x")
 
 
 if __name__ == "__main__":

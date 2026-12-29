@@ -22,8 +22,6 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 cmdline=/boot/firmware/cmdline.txt
-# For sed: empties the values of password: and passwd:, and any Connect key.
-blank_secrets='s/^([[:space:]]*(password|passwd|hashed_passwd|plain_text_passwd):).*/\1 ""/; s/rpuak_[A-Za-z0-9]+/removed/g'
 if [[ ! -f $cmdline ]]; then
     echo "$cmdline not found: this needs Raspberry Pi OS Bookworm or newer" >&2
     exit 1
@@ -55,10 +53,7 @@ if [[ -d /etc/cloud ]]; then
     touch /etc/cloud/cloud-init.disabled
     if grep -qsE 'access-points|^type=wifi' /etc/netplan/*.yaml \
             /etc/NetworkManager/system-connections/*; then
-        for file in /boot/firmware/{network-config,user-data}; do
-            [[ ! -f $file ]] || sed -Ei "$blank_secrets" "$file"
-        done
-        cloud-init clean  # its own copies, in /var/lib/cloud
+        python3 scrub_imager.py
     else
         echo "No saved Wi-Fi found, so Imager's copy was left alone." >&2
     fi

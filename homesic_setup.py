@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 """Set up a frame from a phone: its city, camera and Wi-Fi.
 
-Serves one page on port 80. When the frame has no Wi-Fi, this also turns the Pi
-into a password-protected hotspot to reach the page through. The Zero W has one
-radio, so the hotspot and Wi-Fi take turns. Runs as root, with NetworkManager.
-Standard library only.
+Serves one page on port 80. On the home network, which cannot be trusted with
+passwords because the page has no HTTPS, it only changes the camera. Wi-Fi is
+changed through the frame's own hotspot, which is encrypted. That starts when the
+frame has no Wi-Fi or when asked for on the page. The Zero W has one radio, so the
+hotspot and Wi-Fi take turns. Runs as root, with NetworkManager. Standard library
+only.
 """
 
 import argparse
-import hmac
 import html
+import json
 import logging
 import os
 import queue
 import re
 import secrets
 import shlex
+import signal
 import socket
+import stat
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from homesic_cam import load_cities
 
@@ -32,6 +36,7 @@ log = logging.getLogger("homesic-setup")
 SETTINGS = Path("/etc/homesic-cam/settings.env")
 PASSWORD_FILE = Path("/etc/homesic-cam/password")
 PLAYER = "homesic-cam.service"
+STATUS = Path("/run/homesic-cam/status.json")  # written by the player
 SCREEN = "/dev/tty1"
 FONT = "/usr/share/consolefonts/Uni3-TerminusBold32x16.psf.gz"
 ROUTES = Path("/proc/net/route")
@@ -85,6 +90,22 @@ def write_settings(city, camera, rotate):
     values = {"CITY": city, "CAMERA": camera, "ROTATE": str(rotate)}
     text = "".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items())
     write_file(SETTINGS, text, 0o644)
+
+
+def read_status():
+    """What the player says it is doing, or {}. The player handles whatever the
+    internet sends, so don't trust this file to be sane."""
+    try:
+        file = os.open(STATUS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(file).st_mode):
+                return {}
+            status = json.loads(os.read(file, 4096))
+        finally:
+            os.close(file)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return status if isinstance(status, dict) else {}
 
 
 def frame_password():
@@ -203,8 +224,8 @@ def reconnect():
 
 
 def join(ssid, password, hidden):
-    """Connect to a new network and forget all others. If it fails, forget the new
-    one instead and go back. Returns an error message for the user, or ""."""
+    """Connect to a new network and forget all others, or if it fails, forget the
+    new one instead. Returns an error message for the user, or ""."""
     log.info("connecting to %s", ssid)
     old = saved_wifi()
     options = ["802-11-wireless.hidden", "yes"] if hidden else []
@@ -220,7 +241,6 @@ def join(ssid, password, hidden):
         log.warning("could not connect to %s: %s", ssid, error)
         for uuid in saved_wifi().keys() - old.keys():
             nmcli("connection", "delete", uuid)
-        reconnect()
         return (f"Couldn't connect to “{ssid}”. Check the password, and that it is "
                 "a 2.4 GHz network.")
     log.info("connected to %s", ssid)
@@ -228,6 +248,17 @@ def join(ssid, password, hidden):
         nmcli("connection", "delete", uuid)
     os.sync()
     return ""
+
+
+def forget_wifi():
+    """Forget every saved network, such as before giving the frame away."""
+    # Over SSH, this cuts its own connection. Finish anyway.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    for uuid in saved_wifi():
+        nmcli("connection", "delete", uuid)
+    os.sync()
+    # Clear the freed space too, if the card can.
+    subprocess.run(["fstrim", "/"], check=False, capture_output=True)
 
 
 # --- The frame ---------------------------------------------------------------
@@ -248,12 +279,13 @@ def show(text):
 
 
 def instructions(saved, message):
-    retry = "".join(f"\n\n\n   {ssid} is tried again every few minutes." for ssid in saved)
+    retry = "".join(f"\n\n\n   If nothing changes, the frame tries {ssid} again in a "
+                    "few minutes." for ssid in saved)
     return f"""
 
-   {message or "This frame is not connected to Wi-Fi."}
+   {message}
 
-   To set it up with your phone:
+   To set up this frame with your phone:
 
 
    1.  Join this Wi-Fi network
@@ -276,7 +308,10 @@ class Frame:
         self.networks = {}
         self.message = ""
         self.last_visit = 0
-        self.requests = queue.Queue()  # join()'s arguments, or None to retry the Wi-Fi
+        self.home_name = ""
+        self.hotspot_wanted = threading.Event()
+        # From the hotspot: join()'s arguments, or None to retry the saved Wi-Fi.
+        self.requests = queue.Queue()
 
     def next_request(self, timeout):
         """Wait for a request. Raises queue.Empty if none comes."""
@@ -292,17 +327,25 @@ class Frame:
         except NetworkError:  # it is changing right now
             return ""
 
+    def home_wifi(self):
+        """saved_name(), remembered: nmcli takes seconds while video is playing."""
+        self.home_name = self.home_name or self.saved_name()
+        return self.home_name
+
     def hotspot_session(self):
         """Run the hotspot until someone saves the page or it is time to retry the
-        saved Wi-Fi. Returns True once online."""
+        saved Wi-Fi. Returns True once online, or False to run it again."""
         player("stop")
         saved = list(saved_wifi().values())
         self.networks = scan() or self.networks
         start_hotspot()
         log.info("hotspot %s is on", hotspot_name())
         started = self.last_visit = time.monotonic()
+        while not self.requests.empty():
+            self.requests.get()
         self.hotspot = True
-        show(instructions(saved, self.message))
+        show(instructions(saved, self.message or (
+            "Wi-Fi setup" if self.hotspot_wanted.is_set() else "This frame has no Wi-Fi.")))
         wanted = None
         while True:
             try:
@@ -318,7 +361,7 @@ class Frame:
         stop_hotspot()
         if wanted:
             self.message = join(*wanted)
-            return online()
+            return not self.message
         return reconnect()
 
     def get_online(self):
@@ -333,6 +376,8 @@ class Frame:
                 if reconnect():
                     break
                 time.sleep(30)
+        self.hotspot_wanted.clear()
+        self.home_name = ""
         show("")
         player("start")
 
@@ -342,13 +387,9 @@ class Frame:
         player("start")
         offline_since = None
         while True:
-            try:
-                wanted = self.next_request(timeout=CHECK_EVERY)
-                if wanted:
-                    self.message = join(*wanted)
-                    player("restart")
-            except queue.Empty:
-                pass
+            if self.hotspot_wanted.wait(CHECK_EVERY):
+                time.sleep(REPLY_TIME)
+                self.get_online()
             if online():
                 offline_since = None
                 continue
@@ -383,6 +424,8 @@ input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; margin: 
 p { margin: 10px 0 0; } .soft { color: var(--soft); font-size: 15px; }
 .note { border-color: var(--accent); } .bad { border-color: var(--bad); color: var(--bad); }
 .note p, .bad p { margin: 0; }
+section button { margin-top: 16px; }
+ol { margin: 0; padding-left: 22px; } li { margin: 8px 0; }
 button { width: 100%; min-height: 52px; font: inherit; font-weight: 600; color: #fff;
   background: var(--accent); border: 0; border-radius: 12px; }
 """
@@ -396,6 +439,20 @@ const update = () => {
 wifi.onchange = update; update();
 show.onchange = () =>
   document.getElementById('password').type = show.checked ? 'text' : 'password';
+"""
+
+
+STATUS_SCRIPT = """
+const box = document.getElementById('status');
+setInterval(async () => {
+  if (document.hidden) return;
+  try {
+    const status = await (await fetch('/status')).json();
+    box.className = status.wrong ? 'bad' : 'note';
+    if (box.firstElementChild.textContent !== status.text)
+      box.firstElementChild.textContent = status.text;
+  } catch {}  // the frame is restarting or changing networks
+}, 5000);
 """
 
 
@@ -427,7 +484,7 @@ def current_view(cities):
     return f"{city}|{camera}", rotate or ROTATE_DEFAULT
 
 
-def form_page(frame, cities, hotspot, note="", error=""):
+def camera_card(cities, button=""):
     chosen, seconds = current_view(cities)
     views = ""
     for key, city in cities.items():
@@ -436,30 +493,70 @@ def form_page(frame, cities, hotspot, note="", error=""):
         views += f'<optgroup label="{html.escape(city["name"])}">' + "".join(
             option(f"{key}|{value}", label, f"{key}|{value}" == chosen)
             for value, label in rows) + "</optgroup>"
+    return f"""<section><h2>City and camera</h2>
+<select name="view" aria-label="City and camera">{views}</select>
+<p class="soft">If a camera goes down, the frame shows another from the same city.</p>
+{button}</section>"""
 
+
+def camera_status(cities):
+    """What the frame is showing and why, as (text, whether something is wrong)."""
+    view, _ = current_view(cities)
+    key, _, camera = view.partition("|")
+    city = cities[key]["name"]
+    names = [s["name"] for s in cities[key]["sources"]]
+    status = read_status()
+    if status.get("view") != view:  # the player is still starting
+        status = {}
+    playing = status.get("playing") if status.get("playing") in names else None
+    reported = status.get("down")
+    down = [n for n in names if isinstance(reported, list) and n in reported]
+
+    if len(down) == len(names):
+        return (f"No {city} camera is working right now. The frame keeps trying.", True)
+    if camera == ALL and playing:
+        skipped = f" Skipping {' and '.join(down)}: down right now." if down else ""
+        return f"Showing {playing}.{skipped}", bool(down)
+    if playing == camera:
+        return f"Showing {camera}.", False
+    if camera in down and playing:
+        return (f"{camera} is down right now, so the frame is showing {playing} instead. "
+                "It tries your choice again every hour, or when you tap Save.", True)
+    if camera in down:
+        return f"{camera} is down right now. Trying another {city} camera…", True
+    name = f"the {city} cameras" if camera == ALL else camera
+    return f"Connecting to {name}… This can take a minute.", False
+
+
+def page(error="", body=""):
+    boxes = ""
+    if error:
+        boxes += f'<section class="bad" role="alert"><p>{html.escape(error)}</p></section>'
+    return document(f"<h1>{html.escape(socket.gethostname())} frame</h1>{boxes}{body}")
+
+
+def home_page(frame, cities, error=""):
+    """For the home network: must not ask for or show any password."""
+    text, wrong = camera_status(cities)
+    return page(error or frame.message, f"""
+<section id="status" class="{"bad" if wrong else "note"}" role="status">
+<p>{html.escape(text)}</p></section>
+<form method="post" action="/">{camera_card(cities, "<button>Save</button>")}</form>
+<form method="post" action="/hotspot"><section><h2>Wi-Fi</h2>
+<p>The frame is on {html.escape(frame.home_wifi() or "a network")}.</p>
+<p class="soft">To change that, start the frame's own hotspot and join it with your
+phone. The picture stops until you finish, or for about {HOTSPOT_TIME // 60} minutes.</p>
+<button>Start hotspot</button></section></form>
+<script>{STATUS_SCRIPT}</script>""")
+
+
+def hotspot_page(frame, cities, error=""):
     saved = frame.saved_name()
     networks = option("keep", f"Keep {saved}", True) if saved else ""
     networks += "".join(option(f"ssid:{n}", n, False) for n in frame.networks)
     networks += option("other", "Another network…", False)
-
-    error = error or frame.message
-    boxes = ""
-    if note:
-        boxes += f'<section class="note"><p>{html.escape(note)}</p></section>'
-    if error:
-        boxes += f'<section class="bad" role="alert"><p>{html.escape(error)}</p></section>'
-    login = "" if hotspot else """
-<section><h2>Frame password</h2>
-<input name="frame_password" type="password" autocomplete="current-password" required
-  aria-label="Frame password">
-<p class="soft">It is on the frame's label.</p></section>"""
-    return document(f"""
-<h1>{html.escape(socket.gethostname())} frame</h1>{boxes}
-<form method="post" action="/">
-<section><h2>City and camera</h2>
-<select name="view" aria-label="City and camera">{views}</select>
-<p class="soft">If a camera goes down, the frame shows another from the same city.</p>
-</section>
+    return page(error or frame.message, f"""
+<form method="post" action="/">{camera_card(cities)}
 <section><h2>Wi-Fi</h2>
 <select name="wifi" id="wifi" aria-label="Wi-Fi network">{networks}</select>
 <div id="other"><label for="ssid">Network name</label>
@@ -468,20 +565,25 @@ def form_page(frame, cities, hotspot, note="", error=""):
 <input name="password" id="password" type="password" autocomplete="off">
 <label class="check"><input type="checkbox" id="show">Show password</label>
 <p class="soft">2.4 GHz networks only. A new network replaces the saved one.</p></div>
-</section>{login}
-<button>Save</button></form>
+</section>
+<button>Save and connect</button></form>
 <script>{SCRIPT}</script>""")
 
 
-def connecting_page(name, hotspot):
-    if hotspot:
-        after = (f"The {hotspot_name()} network turns off now. If it comes back in a "
-                 "minute or two, the connection failed: join it again to retry.")
-    else:
-        after = "If that fails, the frame goes back to the network it is on now."
+def starting_page():
+    return document(f"""<h1>Starting the hotspot</h1>
+<section><ol><li>In about half a minute, join the Wi-Fi network
+<strong>{html.escape(hotspot_name())}</strong>. Its password is on the frame's label and
+screen.</li>
+<li>The setup page should open by itself. If not, go to
+<strong>http://{HOTSPOT_IP}</strong>.</li></ol></section>""")
+
+
+def connecting_page(name):
     return document(f"""<h1>Connecting to {html.escape(name)}</h1>
 <section><p>The picture should appear within a few minutes.</p>
-<p>{html.escape(after)}</p></section>""")
+<p>The {html.escape(hotspot_name())} network turns off now. If it comes back in a minute
+or two, the connection failed: join it again to retry.</p></section>""")
 
 
 class BadInput(Exception):
@@ -540,12 +642,14 @@ def make_handler(frame, cities):
         def log_message(self, *args):
             pass
 
-        def send(self, body, status=200):
+        def send(self, body, status=200, kind="text/html"):
             data = body.encode()
             self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            # Other websites must not show this page inside theirs to steal taps.
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(data)
 
@@ -559,17 +663,32 @@ def make_handler(frame, cities):
             subnet = HOTSPOT_IP.rpartition(".")[0] + "."
             return frame.hotspot and self.client_address[0].startswith(subnet)
 
+        def host_is_ours(self):
+            """Was the frame asked for by its own name or address? If not, it is a phone's
+            test page, or another website that pointed its name at the frame."""
+            try:
+                host = urlsplit("//" + self.headers.get("Host", "")).hostname
+            except ValueError:
+                return False
+            name = socket.gethostname().lower()
+            return host in (self.connection.getsockname()[0], name, f"{name}.local")
+
         def do_GET(self):
             hotspot = self.on_hotspot()
-            path, _, query = self.path.partition("?")
-            if hotspot and (path != "/" or self.headers.get("Host") != HOTSPOT_IP):
-                # Phones load a test page on joining; this makes them open ours.
-                return self.redirect(f"http://{HOTSPOT_IP}/")
+            path = self.path.partition("?")[0]
+            if not self.host_is_ours() or (hotspot and path != "/"):
+                # On the hotspot, this makes phones open the page by themselves.
+                return self.redirect(f"http://{self.connection.getsockname()[0]}/")
+            if path == "/status":
+                text, wrong = camera_status(cities)
+                return self.send(json.dumps({"text": text, "wrong": wrong}),
+                                 kind="application/json")
             if path != "/":
                 return self.send_error(404)
-            frame.last_visit = time.monotonic()
-            note = "Saved. The picture changes in about a minute." if query == "saved" else ""
-            self.send(form_page(frame, cities, hotspot, note))
+            if hotspot:
+                frame.last_visit = time.monotonic()
+                return self.send(hotspot_page(frame, cities))
+            self.send(home_page(frame, cities))
 
         def do_POST(self):
             hotspot = self.on_hotspot()
@@ -578,40 +697,60 @@ def make_handler(frame, cities):
                 return self.send_error(400)
             text = self.rfile.read(int(length)).decode("utf-8", "replace")
             form = {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
-            frame.last_visit = time.monotonic()
-            # The hotspot already asked for the password. On the home Wi-Fi, asking
-            # also stops other websites from posting here through your browser.
-            given = form.get("frame_password", "").strip().encode()
-            if not hotspot and not hmac.compare_digest(given, frame_password().encode()):
-                time.sleep(1)
-                return self.send(form_page(frame, cities, hotspot,
-                                           error="That isn't the frame's password."), 403)
-            try:
-                city, camera = wanted_view(form, cities)
-                wifi = wanted_wifi(form, frame.networks)
-            except BadInput as error:
-                return self.send(form_page(frame, cities, hotspot, error=str(error)), 400)
+            # There is no password at home, so refuse posts from other websites.
+            # Browsers always name the website a post comes from.
+            origin = self.headers.get("Origin")
+            if not self.host_is_ours() or origin not in (None, f"http://{self.headers['Host']}"):
+                return self.send_error(403)
+            if hotspot and self.path == "/":
+                return self.save_on_hotspot(form)
+            if not hotspot and self.path == "/":
+                return self.save_at_home(form)
+            if not hotspot and self.path == "/hotspot":
+                log.info("hotspot asked for on the page")
+                frame.message = ""
+                frame.hotspot_wanted.set()
+                return self.send(starting_page())
+            self.send_error(404)
 
-            name = wifi[0] if wifi else hotspot and frame.saved_name()
-            if hotspot and not name:
-                return self.send(form_page(frame, cities, hotspot,
-                                           error="Choose a Wi-Fi network."), 400)
-            frame.message = ""
-
+        def save_view(self, city, camera):
+            """Returns whether that changed anything."""
             before, seconds = current_view(cities)
-            if f"{city}|{camera}" != before:
-                write_settings(city, "" if camera == ALL else camera,
-                               seconds if camera == ALL else 0)
-                log.info("now showing %s: %s", city, camera)
-                if not hotspot and not wifi:
-                    player("restart")
-            if wifi or hotspot:
-                # First, in case the phone leaves before the answer. REPLY_TIME
-                # gives the answer time to arrive.
-                frame.requests.put(wifi)
-                self.send(connecting_page(name, hotspot))
-            else:
-                self.redirect("/?saved")
+            if f"{city}|{camera}" == before:
+                return False
+            write_settings(city, "" if camera == ALL else camera,
+                           seconds if camera == ALL else 0)
+            log.info("chosen: %s, %s", city, camera)
+            return True
+
+        def save_at_home(self, form):
+            """Changes the camera only: anything about Wi-Fi is ignored here."""
+            try:
+                view = wanted_view(form, cities)
+            except BadInput as error:
+                return self.send(home_page(frame, cities, error=str(error)), 400)
+            frame.message = ""
+            # Saving a camera that is down again means: try it now.
+            if self.save_view(*view) or camera_status(cities)[1]:
+                player("restart")
+            self.redirect("/")
+
+        def save_on_hotspot(self, form):
+            frame.last_visit = time.monotonic()
+            try:
+                view = wanted_view(form, cities)
+                wifi = wanted_wifi(form, frame.networks)
+                name = wifi[0] if wifi else frame.saved_name()
+                if not name:
+                    raise BadInput("Choose a Wi-Fi network.")
+            except BadInput as error:
+                return self.send(hotspot_page(frame, cities, error=str(error)), 400)
+            frame.message = ""
+            self.save_view(*view)
+            # First, in case the phone leaves before the answer. REPLY_TIME gives the
+            # answer time to arrive.
+            frame.requests.put(wifi)
+            self.send(connecting_page(name))
 
     return Handler
 
@@ -620,12 +759,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--label", action="store_true",
                         help="print what to write on the frame's label, then exit")
+    parser.add_argument("--forget-wifi", action="store_true",
+                        help="forget the saved Wi-Fi, so that the hotspot starts, then exit")
     args = parser.parse_args()
     if args.label:
         print(f"Wi-Fi name:      {hotspot_name()}\n"
               f"Password:        {frame_password()}\n"
               f"Then open:       http://{HOTSPOT_IP}\n"
               f"On home Wi-Fi:   http://{socket.gethostname()}.local")
+        return
+
+    if args.forget_wifi:
+        print("Forgetting the saved Wi-Fi. The hotspot starts in about two minutes.", flush=True)
+        forget_wifi()
         return
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")

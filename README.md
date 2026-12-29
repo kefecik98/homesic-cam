@@ -45,31 +45,42 @@ run `sudo ./install.sh` without a city, and reboot.
 - turns off SSH passwords, if your login has an SSH key. If it doesn't, it says so
   and leaves them on; add one with `ssh-copy-id` and run it again.
 - blanks the Wi-Fi password, login hash and Raspberry Pi Connect key that Imager
-  leaves on the boot partition. The Pi still needs its Wi-Fi password, so a copy
+  leaves on the boot partition and in cloud-init's data and log, then searches the card
+  and lists where the Wi-Fi password is still stored. The Pi still needs its Wi-Fi password, so a copy
   only root can read stays on the card: if a frame is lost, change your Wi-Fi
   password.
 - installs updates daily, except the kernel and firmware, where a power cut could stop
   the Pi from booting. Update those by hand: `sudo apt update && sudo apt full-upgrade`.
 
-The setup page has no HTTPS, so only use it on a network you trust.
+The setup page has no HTTPS, because public certificates aren't issued for private
+addresses. So on your home network it handles no passwords, and Wi-Fi is only changed
+through the frame's hotspot, which is encrypted. Anyone on your home network can
+change the camera or start the hotspot.
 
 ## Change the city, camera or Wi-Fi from a phone
 
-**When the frame has no Wi-Fi**, such as in a new home, it shows instructions on
-its screen after about two minutes:
+**City and camera:** from a phone on the same network as the frame, open
+`http://<hostname>.local` or the Pi's IP address. The page shows what is playing. If
+your camera is down, it says so, and the frame shows another from the same city until
+yours is back. It checks every hour, or when you tap **Save** again.
+
+**Wi-Fi:** on that same page, tap **Start hotspot**. If the frame has no Wi-Fi, such as
+in a new home, the hotspot starts by itself after about two minutes. Either way, the
+frame's screen shows what to do:
 
 1. Join the frame's own Wi-Fi network, `homesic-<hostname>`, with the password on
    the label.
 2. The setup page usually opens by itself. If not, go to <http://10.42.0.1>.
 
-**When the frame is on your Wi-Fi**, the hotspot is off. From a phone on the same
-network, open `http://<hostname>.local` or the Pi's IP address. Saving asks for the
-same password.
-
 Only one Wi-Fi network is stored. A new one replaces it once the frame has
-connected; if it can't connect, it keeps the old one and says so. While the hotspot
-is on, the frame retries its saved Wi-Fi every five minutes, so it recovers by
-itself after a router restart.
+connected. If it can't connect, the hotspot comes back so that you can try again.
+After five minutes without a visit, the frame goes back to its saved Wi-Fi, so it
+also recovers by itself after a router restart.
+
+**Before giving a frame away**, make it forget your Wi-Fi. The hotspot then starts
+in about two minutes, and again wherever it is next plugged in:
+
+    sudo python3 /opt/homesic-cam/homesic_setup.py --forget-wifi
 
 ## Overnight test
 

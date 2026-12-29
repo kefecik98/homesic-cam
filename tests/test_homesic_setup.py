@@ -1,3 +1,5 @@
+import json
+import os
 import queue
 import socket
 import subprocess
@@ -61,7 +63,7 @@ class SetupTest(unittest.TestCase):
         self.nm = FakeNetworkManager(["Old"], ["id-Old", "new-New"])
         for name, value in {
             "SETTINGS": self.dir / "env", "PASSWORD_FILE": self.dir / "password",
-            "REPLY_TIME": 0, "player": self.player, "show": mock.Mock(),
+            "STATUS": self.dir / "status.json", "REPLY_TIME": 0, "player": self.player, "show": mock.Mock(),
             "nmcli": lambda *a, **k: self.nm(*a, **k),
             "online": lambda: self.nm.active is not None,
         }.items():
@@ -108,15 +110,21 @@ class NetworkTest(SetupTest):
         self.assertEqual(setup.join("New", SECRET, False), "")
         self.assertEqual(list(self.nm.saved.values()), ["New"])
 
-    def test_failed_network_is_forgotten_and_the_old_one_returns(self):
+    def test_failed_network_is_forgotten_and_the_old_one_kept(self):
         self.assertIn("Bad", setup.join("Bad", SECRET, False))
         self.assertEqual(list(self.nm.saved.values()), ["Old"])
-        self.assertEqual(self.nm.active, "id-Old")
 
     def test_new_password_for_the_same_network(self):
         self.nm.works = {"new-Old"}
         self.assertEqual(setup.join("Old", SECRET, False), "")
         self.assertEqual(list(self.nm.saved), ["new-Old"])
+
+    def test_wifi_can_be_forgotten_entirely(self):
+        with mock.patch.object(setup.signal, "signal"), \
+                mock.patch.object(setup.subprocess, "run") as run:
+            setup.forget_wifi()
+        self.assertEqual(self.nm.saved, {})
+        self.assertEqual(run.call_args.args[0][0], "fstrim")
 
     def test_online_reads_the_default_route(self):
         head = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n"
@@ -151,15 +159,44 @@ class HotspotTest(SetupTest):
         self.assertEqual([c.args[0] for c in self.player.call_args_list], ["stop", "start"])
         self.assertFalse(self.frame.hotspot)
 
+    def session(self, *wanted):
+        """Run one hotspot session in which someone saves this. Returns its result."""
+        with mock.patch.object(self.frame, "next_request", return_value=wanted or None):
+            return self.frame.hotspot_session()
+
     def test_wrong_password_brings_the_hotspot_back_with_a_message(self):
-        self.nm.works.discard("id-Old")
-        self.frame.requests.put(("Bad", SECRET, False))
-        self.assertFalse(self.frame.hotspot_session())
+        self.assertFalse(self.session("Bad", SECRET, False))
         self.assertIn("Bad", self.frame.message)
-        self.frame.requests.put(("New", SECRET, False))
-        self.assertTrue(self.frame.hotspot_session())
+        self.assertTrue(self.session("New", SECRET, False))
         self.assertIn("Bad", setup.show.call_args_list[-2].args[0])
         self.assertEqual(self.frame.message, "")
+        self.assertEqual(list(self.nm.saved.values()), ["New"])
+
+    def test_old_save_does_not_leak_into_the_next_session(self):
+        self.frame.requests.put(("Bad", SECRET, False))
+        self.assertTrue(self.session())
+        self.assertTrue(self.frame.requests.empty())
+        self.assertEqual(self.nm.active, "id-Old")
+
+    def test_asking_for_the_hotspot_while_online_starts_it_once(self):
+        self.nm.active = "id-Old"
+        self.frame.hotspot_wanted.set()
+        waits = []
+
+        def wait(event, timeout):
+            waits.append(event.is_set())
+            if len(waits) == 2:
+                raise KeyboardInterrupt
+            return waits[-1]
+
+        with mock.patch.object(threading.Event, "wait", wait), \
+                mock.patch.object(self.frame, "next_request", return_value=None), \
+                self.assertRaises(KeyboardInterrupt):
+            self.frame.watch()
+        self.assertEqual(waits, [True, False])
+        self.assertIn("Wi-Fi setup", setup.show.call_args_list[0].args[0])
+        self.assertEqual([c.args[0] for c in self.player.call_args_list],
+                         ["start", "stop", "start"])
 
     def test_keeps_trying_when_the_hotspot_itself_fails(self):
         self.nm.works = {"id-Old"}
@@ -167,9 +204,62 @@ class HotspotTest(SetupTest):
         self.assertEqual(self.nm.active, "id-Old")
 
     def test_password_is_not_logged(self):
-        self.frame.requests.put(("New", SECRET, False))
-        self.frame.hotspot_session()
+        self.session("New", SECRET, False)
+        self.session("Bad", SECRET, False)
         self.assertNotIn(SECRET, "\n".join(self.logs.output))
+
+
+class StatusTest(SetupTest):
+    NAMES = [s["name"] for s in CITIES["stlouis"]["sources"]]
+
+    def status(self, playing=None, down=(), view=f"stlouis|{ARCH}"):
+        setup.STATUS.write_text(json.dumps(
+            {"view": view, "playing": playing, "down": list(down)}))
+        return setup.camera_status(CITIES)
+
+    def test_chosen_camera_is_on(self):
+        self.assertEqual(self.status(ARCH), (f"Showing {ARCH}.", False))
+
+    def test_chosen_camera_is_down_and_another_is_on(self):
+        text, wrong = self.status(RIVER, [ARCH])
+        self.assertTrue(wrong)
+        self.assertIn(f"{ARCH} is down right now, so the frame is showing {RIVER}", text)
+
+    def test_chosen_camera_is_down_and_the_next_is_not_on_yet(self):
+        text, wrong = self.status(None, [ARCH])
+        self.assertTrue(wrong)
+        self.assertIn("Trying another St. Louis camera", text)
+
+    def test_every_camera_is_down(self):
+        text, wrong = self.status(None, self.NAMES)
+        self.assertTrue(wrong)
+        self.assertIn("No St. Louis camera is working", text)
+
+    def test_status_from_before_the_last_save_is_ignored(self):
+        text, wrong = self.status("x", [ARCH], view="chicago|x")
+        self.assertEqual((text[:13], wrong), ("Connecting to", False))
+
+    def test_rotation_names_what_it_skips(self):
+        setup.write_settings("stlouis", "", 60)
+        self.assertEqual(self.status(ARCH, view="stlouis|*"), (f"Showing {ARCH}.", False))
+        text, wrong = self.status(ARCH, [RIVER], view="stlouis|*")
+        self.assertTrue(wrong)
+        self.assertIn(f"Skipping {RIVER}", text)
+
+    def test_strange_files_are_harmless(self):
+        view = f"stlouis|{ARCH}"
+        for text in ("", "[]", "5", "{", "[" * 4000, json.dumps({"view": view, "playing": [1], "down": 5}),
+                     json.dumps({"view": view, "playing": "<b>evil", "down": [{}, "<b>evil"]})):
+            setup.STATUS.write_text(text)
+            self.assertEqual(setup.camera_status(CITIES)[0][:13], "Connecting to", text[:60])
+        setup.STATUS.unlink()
+        secret = self.dir / "secret"
+        secret.write_text(json.dumps({"view": view, "playing": ARCH}))
+        setup.STATUS.symlink_to(secret)
+        self.assertEqual(setup.read_status(), {})
+        setup.STATUS.unlink()
+        os.mkfifo(setup.STATUS)  # must not wait for a writer
+        self.assertEqual(setup.read_status(), {})
 
 
 class PageTest(SetupTest):
@@ -181,7 +271,7 @@ class PageTest(SetupTest):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def ask(self, path="/", form=None, host=None):
+    def ask(self, path="/", form=None, host=None, origin=None):
         """Returns (status, body or redirect target)."""
         class Stay(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args):
@@ -189,7 +279,7 @@ class PageTest(SetupTest):
         data = urllib.parse.urlencode(form).encode() if form is not None else None
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.server.server_port}{path}", data,
-            {"Host": host} if host else {})
+            {k: v for k, v in (("Host", host), ("Origin", origin)) if v})
         try:
             with urllib.request.build_opener(Stay).open(request, timeout=5) as answer:
                 return answer.status, answer.read().decode()
@@ -204,13 +294,10 @@ class PageTest(SetupTest):
         self.addCleanup(patch.stop)
 
     def save(self, **form):
-        form = {"view": f"stlouis|{RIVER}", "wifi": "keep", **form}
-        if not self.frame.hotspot:
-            form.setdefault("frame_password", setup.frame_password())
-        return self.ask(form=form)
+        return self.ask(form={"view": f"stlouis|{RIVER}", "wifi": "keep", **form})
 
     def test_camera_change_is_saved_and_restarts_the_player(self):
-        self.assertEqual(self.save(), (302, "/?saved"))
+        self.assertEqual(self.save(), (302, "/"))
         self.assertEqual(setup.read_settings()["CAMERA"], RIVER)
         self.player.assert_called_once_with("restart")
         self.assertIn(f'value="stlouis|{RIVER}" selected', self.ask()[1])
@@ -219,17 +306,57 @@ class PageTest(SetupTest):
         self.save(view="chicago|*")
         self.assertEqual(setup.read_settings(), {"CITY": "chicago", "CAMERA": "", "ROTATE": "60"})
 
+    def test_page_says_that_the_camera_is_down_and_saving_retries_it(self):
+        setup.STATUS.write_text(json.dumps(
+            {"view": f"stlouis|{ARCH}", "playing": RIVER, "down": [ARCH]}))
+        self.assertIn("is down right now", self.ask()[1])
+        answer = json.loads(self.ask("/status")[1])
+        self.assertTrue(answer["wrong"])
+        self.assertIn("is down right now", answer["text"])
+        self.save(view=f"stlouis|{ARCH}")
+        self.player.assert_called_once_with("restart")
+
+    def test_checking_the_status_never_runs_nmcli(self):
+        with mock.patch.object(setup, "nmcli", side_effect=AssertionError):
+            self.assertEqual(self.ask("/status")[0], 200)
+
     def test_saving_without_a_change_leaves_the_picture_alone(self):
         self.save(view=f"stlouis|{ARCH}")
         self.player.assert_not_called()
 
-    def test_home_network_needs_the_frame_password(self):
-        for wrong in ("", "nope", "é"):
-            status, body = self.save(frame_password=wrong)
-            self.assertEqual(status, 403)
-            self.assertNotIn(setup.frame_password(), body)
-        self.assertEqual(setup.read_settings()["CAMERA"], "")
+    def test_home_page_has_no_passwords_and_cannot_change_wifi(self):
+        body = self.ask()[1] + self.ask("/hotspot", form={})[1]
+        self.assertNotIn(setup.frame_password(), body)
+        self.assertNotIn('type="password"', body)
+        self.assertEqual(self.save(wifi="other", ssid="Evil", password=SECRET), (302, "/"))
         self.assertTrue(self.frame.requests.empty())
+
+    def test_hotspot_can_be_started_from_home(self):
+        status, body = self.ask("/hotspot", form={})
+        self.assertEqual(status, 200)
+        self.assertIn(setup.hotspot_name(), body)
+        self.assertTrue(self.frame.hotspot_wanted.is_set())
+
+    def test_other_websites_cannot_post_here(self):
+        ours = f"127.0.0.1:{self.server.server_port}"
+        for path in ("/", "/hotspot"):
+            form = {"view": f"stlouis|{RIVER}"}
+            for host, origin in ((ours, "http://evil.example"), (ours, "null"),
+                                 ("evil.example", "http://evil.example"),
+                                 ("chi.evil.example", None)):
+                self.assertEqual(self.ask(path, form, host, origin)[0], 403, (path, host, origin))
+        self.assertEqual(setup.read_settings()["CAMERA"], "")
+        self.assertFalse(self.frame.hotspot_wanted.is_set())
+        self.player.assert_not_called()
+
+    def test_the_frames_own_page_can_post_by_name_or_address(self):
+        name = setup.socket.gethostname()
+        for host in (f"127.0.0.1:{self.server.server_port}", name, f"{name}.local"):
+            self.assertEqual(self.ask("/", {"view": f"stlouis|{RIVER}"}, host,
+                                      f"http://{host.lower()}")[0], 302, host)
+
+    def test_other_names_for_the_frame_lead_to_its_address(self):
+        self.assertEqual(self.ask(host="chi.localdomain"), (302, "http://127.0.0.1/"))
 
     def test_wifi_details_are_passed_on(self):
         self.use_hotspot()
@@ -240,6 +367,7 @@ class PageTest(SetupTest):
         self.assertEqual(self.frame.requests.get_nowait(), ("Home", SECRET, False))
 
     def test_wifi_change_survives_the_phone_leaving_early(self):
+        self.use_hotspot()
         with mock.patch.object(setup, "connecting_page", side_effect=ConnectionError), \
                 mock.patch.object(self.server, "handle_error"), \
                 self.assertRaises(OSError):
@@ -247,10 +375,12 @@ class PageTest(SetupTest):
         self.assertEqual(self.frame.requests.get_nowait()[0], "Attic")
 
     def test_unlisted_network_is_treated_as_hidden(self):
+        self.use_hotspot()
         self.save(wifi="other", ssid="Attic", password=SECRET)
         self.assertEqual(self.frame.requests.get_nowait(), ("Attic", SECRET, True))
 
     def test_bad_input_is_refused(self):
+        self.use_hotspot()
         self.frame.networks = {"Home": True}
         for form in ({"view": "paris|x"}, {"view": "stlouis|x"}, {"wifi": "other", "ssid": ""},
                      {"wifi": "other", "ssid": "x" * 33}, {"wifi": "other", "ssid": "a\nb"},
@@ -261,16 +391,18 @@ class PageTest(SetupTest):
         self.assertEqual(setup.read_settings()["CAMERA"], "")
 
     def test_names_are_escaped(self):
+        self.use_hotspot()
         self.frame.networks = {'<script>"': True}
         self.assertNotIn('<script>"', self.ask()[1])
 
     def test_phone_test_pages_lead_to_the_setup_page(self):
         self.use_hotspot()
-        self.assertEqual(self.ask("/generate_204", host="connectivitycheck.gstatic.com"),
-                         (302, "http://127.0.0.1/"))
+        for host in ("connectivitycheck.gstatic.com", "captive.apple.com", "[bad"):
+            self.assertEqual(self.ask("/generate_204", host=host), (302, "http://127.0.0.1/"))
+        self.assertEqual(self.ask("/generate_204", host="127.0.0.1")[0], 302)
         status, body = self.ask(host="127.0.0.1")
         self.assertEqual(status, 200)
-        self.assertNotIn("Frame password", body)
+        self.assertIn("Wi-Fi password", body)
 
     def test_too_many_connections_are_turned_away_and_then_recover(self):
         address = ("127.0.0.1", self.server.server_port)
