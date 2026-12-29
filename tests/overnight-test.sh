@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Log a frame's health every 10 minutes until the next noon, across reboots.
-# Usage: sudo ./overnight-test.sh      Results: ~/overnight.csv
+# Usage: sudo tests/overnight-test.sh      Results: /var/log/homesic-overnight.csv
 # Removes itself when done. The "problems" and "plays" counts reset on reboot.
 set -euo pipefail
 
-if [[ $EUID -ne 0 || -z "${SUDO_USER:-}" ]]; then
-    echo "run this with sudo from your normal login" >&2
+if [[ $EUID -ne 0 ]]; then
+    echo "run this with sudo" >&2
     exit 1
 fi
 if [[ ! -s /opt/homesic-cam/cities.toml ]]; then
-    echo "run install.sh first" >&2
+    echo "run install/install.sh first" >&2
     exit 1
 fi
-out="$(getent passwd "$SUDO_USER" | cut -d: -f6)/overnight.csv"
+# Not in a home folder: this runs as root, and could be led to write elsewhere by a link.
+out=/var/log/homesic-overnight.csv
 end=$(date -d "12:00" +%s)
 if (( end <= $(date +%s) )); then end=$(date -d "tomorrow 12:00" +%s); fi
 if [[ -s $out ]]; then mv "$out" "$out.$(date +%s)"; fi

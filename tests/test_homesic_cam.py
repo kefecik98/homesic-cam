@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import homesic_cam as cam
 
 LIVE = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{}\n#EXTINF:4,\nseg.ts\n"
@@ -128,14 +128,34 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.reports, [
             (None, ""), (None, "a"),  # a is never called playing
             (None, "a"), ("b", "a"),  # b plays instead
-            (None, "")])  # an hour later, a again
+            (None, "")])  # when b's session ends, a again
 
     def test_reports_when_nothing_works(self):
         self.order([False, False])
         self.assertIn((None, "ab"), self.reports)
 
     def test_falls_back_then_returns_to_preferred(self):
-        self.assertEqual(self.order([RuntimeError("down"), True]), (["a", "b", "a"], []))
+        self.assertEqual(self.order([RuntimeError("down"), True]),
+                         (["a", "b", "a"], [cam.NOTICE]))
+
+    def test_no_pause_for_a_notice_once_something_has_played(self):
+        self.assertEqual(self.order([True, RuntimeError("down"), True])[1], [])
+        self.assertEqual(self.order([False, True])[1], [])  # it played, then dropped
+
+    def test_fallback_is_not_cut_short_to_retry_the_chosen_camera(self):
+        lengths = []
+
+        def play(name, seconds, started):
+            lengths.append(seconds)
+            if len(lengths) == 1:
+                raise RuntimeError("down")
+            raise Stop
+
+        with mock.patch.object(cam, "resolve"), mock.patch.object(cam, "play", play), \
+                mock.patch.object(cam.time, "sleep"), self.assertLogs(cam.log), \
+                self.assertRaises(Stop):
+            cam.run([{"name": "a"}, {"name": "b"}])
+        self.assertEqual(lengths, [cam.MAX_SESSION] * 2)
 
     def test_waits_longer_each_time_everything_fails(self):
         self.assertEqual(self.order([False] * 4), (["a", "b"] * 2 + ["a"], [5, 15]))
@@ -215,7 +235,8 @@ class StatusTest(unittest.TestCase):
             with mock.patch.dict(os.environ, RUNTIME_DIRECTORY=folder):
                 cam.write_status("chicago|x", "y", {"x"})
             self.assertEqual(json.loads(Path(folder, "status.json").read_text()),
-                             {"view": "chicago|x", "playing": "y", "down": ["x"]})
+                             {"view": "chicago|x", "playing": "y", "down": ["x"],
+                              "pid": os.getpid()})
             self.assertEqual(os.listdir(folder), ["status.json"])
         with mock.patch.dict(os.environ):
             os.environ.pop("RUNTIME_DIRECTORY", None)

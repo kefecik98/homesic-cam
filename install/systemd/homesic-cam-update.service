@@ -1,0 +1,28 @@
+[Unit]
+Description=Update yt-dlp for homesic-cam
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+# Not root, and only able to write to yt-dlp's own folder: a bad release must not be
+# able to take over the Pi. --only-binary: never run a package's own install script.
+User=homesic-update
+ExecStart=/opt/homesic-cam/venv/bin/pip install --quiet --no-cache-dir --only-binary :all: --upgrade yt-dlp
+ReadWritePaths=/opt/homesic-cam/venv
+InaccessiblePaths=-/boot
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -1,4 +1,4 @@
-// Automatic updates for a frame. Installed to /etc/apt/apt.conf.d/ by install.sh.
+// Automatic updates for a frame. Installed to /etc/apt/apt.conf.d/ by install/install.sh.
 // Debian's own rules match nothing on 32-bit Raspberry Pi OS, whose packages come
 // from Raspbian and Raspberry Pi. Neither has a separate security-only source.
 APT::Periodic::Update-Package-Lists "1";

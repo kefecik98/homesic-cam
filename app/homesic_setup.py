@@ -51,6 +51,8 @@ GRACE = 90  # seconds offline before the hotspot starts
 # hotspot stops this long after the last visit to the page, to retry the Wi-Fi.
 HOTSPOT_TIME = 300
 HOTSPOT_LIMIT = 1800  # even if a phone keeps loading the page
+PICK_TIME = 300  # seconds to watch whether a camera that was just picked is down
+COVERED = 20  # seconds until a new picture surely covers the text on the screen
 REPLY_TIME = 3  # seconds for the phone to get its answer before the Wi-Fi changes
 ROTATE_DEFAULT = 60
 MAX_CONNECTIONS = 8  # at a time; more are turned away, to spare the Zero W
@@ -303,7 +305,11 @@ def instructions(saved, message):
 class Frame:
     """What the page and the network loop share."""
 
-    def __init__(self):
+    def __init__(self, cities):
+        self.cities = cities
+        self.pick = 0  # counts what the screen is for, so that old notices stop
+        self.picked = False  # a camera was picked on the hotspot
+        self.screen = threading.Lock()
         self.hotspot = False
         self.networks = {}
         self.message = ""
@@ -331,6 +337,38 @@ class Frame:
         """saved_name(), remembered: nmcli takes seconds while video is playing."""
         self.home_name = self.home_name or self.saved_name()
         return self.home_name
+
+    def announce(self, old_player=None):
+        """A camera was just picked. If it is down, say so on the screen."""
+        with self.screen:
+            self.pick += 1
+        threading.Thread(target=self.watch_pick, args=(self.pick, old_player),
+                         daemon=True).start()
+
+    def say(self, pick, text):
+        """Write to the screen, unless it is for something else by now."""
+        with self.screen:
+            if pick == self.pick:
+                show(text)
+
+    def watch_pick(self, pick, old_player):
+        city, camera, _ = chosen(self.cities)
+        end = time.monotonic() + PICK_TIME
+        said = False
+        while camera != ALL and pick == self.pick and (said or time.monotonic() < end):
+            time.sleep(1)
+            if read_status().get("pid") == old_player:
+                continue  # it is still restarting
+            playing, down = player_report(self.cities)
+            if playing:
+                if said:
+                    time.sleep(COVERED)
+                    self.say(pick, "")
+                return
+            if camera in down and not said:
+                said = True
+                self.say(pick, f"\n\n   {camera}\n   is down right now.\n\n\n"
+                               f"   Trying another {self.cities[city]['name']} camera...\n")
 
     def hotspot_session(self):
         """Run the hotspot until someone saves the page or it is time to retry the
@@ -365,6 +403,8 @@ class Frame:
         return reconnect()
 
     def get_online(self):
+        with self.screen:
+            self.pick += 1
         while True:
             try:
                 if self.hotspot_session():
@@ -380,6 +420,9 @@ class Frame:
         self.home_name = ""
         show("")
         player("start")
+        if self.picked:
+            self.picked = False
+            self.announce()
 
     def watch(self):
         # Clean up in case this was killed while the hotspot was on.
@@ -430,6 +473,15 @@ button { width: 100%; min-height: 52px; font: inherit; font-weight: 600; color: 
   background: var(--accent); border: 0; border-radius: 12px; }
 """
 
+CAMERA_SCRIPT = """
+const city = document.getElementById('city');
+const showCameras = () => {
+  for (const list of document.querySelectorAll('[data-city]'))
+    list.hidden = list.querySelector('select').disabled = list.dataset.city !== city.value;
+};
+city.onchange = showCameras; showCameras();
+"""
+
 SCRIPT = """
 const wifi = document.getElementById('wifi'), show = document.getElementById('show');
 const update = () => {
@@ -468,8 +520,8 @@ def option(value, label, selected):
             f"{html.escape(label)}</option>")
 
 
-def current_view(cities):
-    """The saved choice as "city|camera", and the seconds per camera for ALL."""
+def chosen(cities):
+    """The saved choice: a city, a camera or ALL, and the seconds per camera for ALL."""
     settings = read_settings()
     city = settings.get("CITY")
     if city not in cities:
@@ -481,38 +533,54 @@ def current_view(cities):
         camera = ALL
     elif camera not in names:
         camera = names[0]
-    return f"{city}|{camera}", rotate or ROTATE_DEFAULT
+    return city, camera, rotate or ROTATE_DEFAULT
+
+
+def player_report(cities):
+    """What the player says is playing, or None, and which cameras are down."""
+    city, camera, _ = chosen(cities)
+    names = [s["name"] for s in cities[city]["sources"]]
+    status = read_status()
+    if status.get("view") != f"{city}|{camera}":  # still starting after a change
+        return None, []
+    playing = status.get("playing") if status.get("playing") in names else None
+    reported = status.get("down")
+    return playing, [n for n in names if isinstance(reported, list) and n in reported]
 
 
 def camera_card(cities, button=""):
-    chosen, seconds = current_view(cities)
-    views = ""
+    chosen_city, chosen_camera, seconds = chosen(cities)
+    names = lists = ""
     for key, city in cities.items():
-        rows = [(s["name"], s["name"]) for s in city["sources"]]
-        rows.append((ALL, f"All {city['name']} cameras, {seconds} seconds each"))
-        views += f'<optgroup label="{html.escape(city["name"])}">' + "".join(
-            option(f"{key}|{value}", label, f"{key}|{value}" == chosen)
-            for value, label in rows) + "</optgroup>"
+        here = key == chosen_city
+        names += option(key, city["name"], here)
+        cameras = "" if here else option("", "Choose a camera…", True)
+        cameras += "".join(option(s["name"], s["name"], here and s["name"] == chosen_camera)
+                           for s in city["sources"])
+        cameras += option(ALL, f"All cameras, {seconds} seconds each",
+                          here and chosen_camera == ALL)
+        # One list per city. Browsers don't send a disabled one, so only the list of the
+        # city that is picked counts.
+        key = html.escape(key)
+        lists += f"""<div data-city="{key}"{"" if here else " hidden"}>
+<label for="camera-{key}">Camera</label>
+<select name="camera" id="camera-{key}" autocomplete="off" required{"" if here else " disabled"}>
+{cameras}</select></div>
+"""
     return f"""<section><h2>City and camera</h2>
-<select name="view" aria-label="City and camera">{views}</select>
-<p class="soft">If a camera goes down, the frame shows another from the same city.</p>
+<label for="city">City</label>
+<select name="city" id="city" autocomplete="off">{names}</select>
+{lists}<p class="soft">If a camera goes down, the frame shows another from the same city.</p>
 {button}</section>"""
 
 
 def camera_status(cities):
     """What the frame is showing and why, as (text, whether something is wrong)."""
-    view, _ = current_view(cities)
-    key, _, camera = view.partition("|")
+    key, camera, _ = chosen(cities)
     city = cities[key]["name"]
-    names = [s["name"] for s in cities[key]["sources"]]
-    status = read_status()
-    if status.get("view") != view:  # the player is still starting
-        status = {}
-    playing = status.get("playing") if status.get("playing") in names else None
-    reported = status.get("down")
-    down = [n for n in names if isinstance(reported, list) and n in reported]
+    playing, down = player_report(cities)
 
-    if len(down) == len(names):
+    if len(down) == len(cities[key]["sources"]):
         return (f"No {city} camera is working right now. The frame keeps trying.", True)
     if camera == ALL and playing:
         skipped = f" Skipping {' and '.join(down)}: down right now." if down else ""
@@ -521,7 +589,7 @@ def camera_status(cities):
         return f"Showing {camera}.", False
     if camera in down and playing:
         return (f"{camera} is down right now, so the frame is showing {playing} instead. "
-                "It tries your choice again every hour, or when you tap Save.", True)
+                "To try your choice again, tap Save.", True)
     if camera in down:
         return f"{camera} is down right now. Trying another {city} camera…", True
     name = f"the {city} cameras" if camera == ALL else camera
@@ -538,16 +606,18 @@ def page(error="", body=""):
 def home_page(frame, cities, error=""):
     """For the home network: must not ask for or show any password."""
     text, wrong = camera_status(cities)
+    wifi = frame.home_wifi()
+    network = f"the Wi-Fi network “{wifi}”" if wifi else "your home network"
     return page(error or frame.message, f"""
 <section id="status" class="{"bad" if wrong else "note"}" role="status">
 <p>{html.escape(text)}</p></section>
 <form method="post" action="/">{camera_card(cities, "<button>Save</button>")}</form>
-<form method="post" action="/hotspot"><section><h2>Wi-Fi</h2>
-<p>The frame is on {html.escape(frame.home_wifi() or "a network")}.</p>
-<p class="soft">To change that, start the frame's own hotspot and join it with your
-phone. The picture stops until you finish, or for about {HOTSPOT_TIME // 60} minutes.</p>
-<button>Start hotspot</button></section></form>
-<script>{STATUS_SCRIPT}</script>""")
+<form method="post" action="/hotspot"><section><h2>Hotspot</h2>
+<p>The frame is on {html.escape(network)}.</p>
+<p class="soft">To change that, turn on the frame's own hotspot and join it with
+your phone. The picture stops until you finish, or for about {HOTSPOT_TIME // 60} minutes.</p>
+<button>Turn on hotspot</button></section></form>
+<script>{CAMERA_SCRIPT}{STATUS_SCRIPT}</script>""")
 
 
 def hotspot_page(frame, cities, error=""):
@@ -567,7 +637,7 @@ def hotspot_page(frame, cities, error=""):
 <p class="soft">2.4 GHz networks only. A new network replaces the saved one.</p></div>
 </section>
 <button>Save and connect</button></form>
-<script>{SCRIPT}</script>""")
+<script>{CAMERA_SCRIPT}{SCRIPT}</script>""")
 
 
 def starting_page():
@@ -591,9 +661,9 @@ class BadInput(Exception):
 
 
 def wanted_view(form, cities):
-    city, _, camera = form.get("view", "").partition("|")
+    city, camera = form.get("city"), form.get("camera")
     if city not in cities or camera not in [ALL, *(s["name"] for s in cities[city]["sources"])]:
-        raise BadInput("Choose a camera from the list.")
+        raise BadInput("Choose a city, then one of its cameras.")
     return city, camera
 
 
@@ -715,8 +785,8 @@ def make_handler(frame, cities):
 
         def save_view(self, city, camera):
             """Returns whether that changed anything."""
-            before, seconds = current_view(cities)
-            if f"{city}|{camera}" == before:
+            *before, seconds = chosen(cities)
+            if [city, camera] == before:
                 return False
             write_settings(city, "" if camera == ALL else camera,
                            seconds if camera == ALL else 0)
@@ -732,7 +802,9 @@ def make_handler(frame, cities):
             frame.message = ""
             # Saving a camera that is down again means: try it now.
             if self.save_view(*view) or camera_status(cities)[1]:
+                old_player = read_status().get("pid")
                 player("restart")
+                frame.announce(old_player)
             self.redirect("/")
 
         def save_on_hotspot(self, form):
@@ -746,7 +818,7 @@ def make_handler(frame, cities):
             except BadInput as error:
                 return self.send(hotspot_page(frame, cities, error=str(error)), 400)
             frame.message = ""
-            self.save_view(*view)
+            frame.picked = self.save_view(*view) or frame.picked
             # First, in case the phone leaves before the answer. REPLY_TIME gives the
             # answer time to arrive.
             frame.requests.put(wifi)
@@ -775,8 +847,9 @@ def main():
         return
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    frame = Frame()
-    server = Server(("", 80), make_handler(frame, load_cities()))
+    cities = load_cities()
+    frame = Frame(cities)
+    server = Server(("", 80), make_handler(frame, cities))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     frame.watch()
 

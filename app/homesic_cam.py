@@ -33,10 +33,9 @@ CHECK_EVERY = 60  # seconds between checks that the stream is still advancing
 MAX_BAD_CHECKS = 3  # consecutive failed checks before the player is restarted
 # YouTube playlist URLs expire after about 6 hours, so restart before that.
 MAX_SESSION = 5 * 3600
-# On a fallback source, retry the preferred one this often.
-FALLBACK_SESSION = 3600
 RETRY_DELAYS = (5, 15, 30, 60)  # seconds, after every source has failed
 PLAYER_START = 8  # seconds VLC takes to show a picture on a Zero W
+NOTICE = 10  # seconds to leave on the screen that the chosen camera is down
 SKIP_FAILED = 600  # when rotating, leave a failed source out for this long
 
 
@@ -157,7 +156,8 @@ def write_status(view, playing=None, down=()):
         return
     try:
         new = Path(folder, "status.new")
-        new.write_text(json.dumps({"view": view, "playing": playing, "down": sorted(down)}))
+        new.write_text(json.dumps({"view": view, "playing": playing, "down": sorted(down),
+                                   "pid": os.getpid()}))
         new.replace(Path(folder, "status.json"))
     except OSError as error:
         log.warning("could not write the status: %s", error)
@@ -167,6 +167,13 @@ def run(sources, report=lambda playing=None, down=(): None):
     failures = 0
     index = 0
     down = set()  # names of the sources that failed when last tried
+    just_chosen = True  # and nothing has played yet
+
+    def on_air():
+        nonlocal just_chosen
+        just_chosen = False
+        report(source["name"], down)
+
     while True:
         source = sources[index]
         healthy = False
@@ -177,8 +184,7 @@ def run(sources, report=lambda playing=None, down=(): None):
             url = resolve(source)
             log.info("playing %s", source["name"])
             started = time.monotonic()
-            completed = play(url, FALLBACK_SESSION if index else MAX_SESSION,
-                             lambda: report(source["name"], down))
+            completed = play(url, MAX_SESSION, on_air)
             # A stream that ran for a while and then dropped is worth
             # reconnecting to; one that died at once is not.
             healthy = completed or time.monotonic() - started > 600
@@ -189,6 +195,9 @@ def run(sources, report=lambda playing=None, down=(): None):
             continue
         down.add(source["name"])
         report(down=down)
+        if just_chosen:  # the setup page is now saying so on the screen
+            time.sleep(NOTICE)
+            just_chosen = False
         index = (index + 1) % len(sources)
         if index == 0:
             delay = RETRY_DELAYS[min(failures, len(RETRY_DELAYS) - 1)]

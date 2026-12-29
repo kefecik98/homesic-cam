@@ -10,6 +10,8 @@ SupplementaryGroups=video render
 # Holds CITY=, CAMERA= and ROTATE=, written by install.sh and the setup page
 EnvironmentFile=/etc/homesic-cam/settings.env
 Environment=YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp
+# +: as root. -: a picture without this firewall is better than no picture.
+ExecStartPre=-+/usr/sbin/nft -f /opt/homesic-cam/player.nft
 ExecStart=/usr/bin/python3 -u /opt/homesic-cam/homesic_cam.py
 Restart=always
 RestartSec=5
@@ -31,7 +33,8 @@ ProtectControlGroups=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# No IPv6: player.nft cannot tell a home device from the internet by its address there.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes

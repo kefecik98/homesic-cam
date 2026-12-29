@@ -1,6 +1,8 @@
+import html
 import json
 import os
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -13,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import homesic_setup as setup
 
 CITIES = setup.load_cities()
@@ -149,7 +151,7 @@ class HotspotTest(SetupTest):
     def setUp(self):
         super().setUp()
         self.nm.works.add(setup.HOTSPOT)
-        self.frame = setup.Frame()
+        self.frame = setup.Frame(CITIES)
 
     def test_retries_the_saved_wifi_by_itself(self):
         with mock.patch.object(setup, "HOTSPOT_TIME", -1), \
@@ -262,10 +264,79 @@ class StatusTest(SetupTest):
         self.assertEqual(setup.read_status(), {})
 
 
+class ScreenTest(SetupTest):
+    """What the frame's own screen says."""
+
+    def setUp(self):
+        super().setUp()
+        self.frame = setup.Frame(CITIES)
+        self.nm.works.add(setup.HOTSPOT)
+
+    def shown(self):
+        return [c.args[0] for c in setup.show.call_args_list]
+
+    def pick(self, *reports):
+        """Pick the Arch while the player with pid 1 is on, then have a new player report
+        each of these (playing, down) in turn."""
+        view = f"stlouis|{ARCH}"
+        answers = [{"view": view, "playing": ARCH, "down": [], "pid": 1}, {}] + [
+            {"view": view, "playing": p, "down": d, "pid": 2} for p, d in reports]
+        # Each look at the status reads it twice: for the pid, then for the rest.
+        reads = iter([answers[0], answers[1], *(a for a in answers[1:] for _ in range(2))])
+        with mock.patch.object(setup, "read_status", lambda: next(reads)):
+            self.frame.watch_pick(self.frame.pick, 1)
+
+    def test_says_that_the_picked_camera_is_down_until_another_is_on(self):
+        self.pick((None, []), (None, [ARCH]), (None, [ARCH]), (RIVER, [ARCH]))
+        first, last = self.shown()
+        self.assertIn(ARCH, first)
+        self.assertIn("is down right now", first)
+        self.assertEqual(last, "")
+
+    def test_says_nothing_when_the_picked_camera_works(self):
+        self.pick((None, []), (ARCH, []))
+        self.assertEqual(self.shown(), [])
+
+    def test_a_notice_never_replaces_the_hotspot_instructions(self):
+        old = self.frame.pick
+        with mock.patch.object(self.frame, "next_request", return_value=None):
+            self.frame.get_online()
+        setup.show.reset_mock()
+        self.frame.say(old, "too late")
+        self.assertEqual(self.shown(), [])
+
+    def test_hotspot_shows_its_name_password_and_address(self):
+        for asked_for in (True, False):
+            setup.show.reset_mock()
+            if asked_for:
+                self.frame.hotspot_wanted.set()
+            with mock.patch.object(self.frame, "next_request", return_value=None):
+                self.frame.get_online()
+            text = self.shown()[0]
+            for part in (setup.hotspot_name(), setup.frame_password(), "http://10.42.0.1"):
+                self.assertIn(part, text)
+
+    def test_camera_picked_on_the_hotspot_is_announced_once(self):
+        self.frame.announce = mock.Mock()
+        self.frame.picked = True
+        for _ in range(2):
+            with mock.patch.object(self.frame, "next_request", return_value=None):
+                self.frame.get_online()
+        self.frame.announce.assert_called_once_with()
+
+    def test_text_fits_the_screen(self):
+        # 1920x1080 with a 16x32 font
+        lines = setup.instructions(["W" * 32], "Couldn't connect to “" + "W" * 32 + "”. Check the "
+                                   "password, and that it is a 2.4 GHz network.").splitlines()
+        self.assertLessEqual(len(lines), 33)
+        self.assertLessEqual(max(map(len, lines)), 120)
+
+
 class PageTest(SetupTest):
     def setUp(self):
         super().setUp()
-        self.frame = setup.Frame()
+        self.frame = setup.Frame(CITIES)
+        self.frame.announce = mock.Mock()
         self.server = setup.Server(("127.0.0.1", 0), setup.make_handler(self.frame, CITIES))
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -294,16 +365,32 @@ class PageTest(SetupTest):
         self.addCleanup(patch.stop)
 
     def save(self, **form):
-        return self.ask(form={"view": f"stlouis|{RIVER}", "wifi": "keep", **form})
+        return self.ask(form={"city": "stlouis", "camera": RIVER, "wifi": "keep", **form})
+
+    def lists(self):
+        """Each city's camera list on the page: (shown and sent, the selected camera)."""
+        found = {}
+        for city, rest in re.findall(r'<div data-city="(\w+)"(.*?)</div>', self.ask()[1], re.S):
+            hidden, disabled = rest.startswith(" hidden>"), "required disabled>" in rest
+            self.assertEqual(hidden, disabled)
+            found[city] = not hidden, html.unescape(
+                re.search(r'value="([^"]*)" selected', rest)[1])
+        return found
+
+    def test_only_the_chosen_citys_cameras_are_offered(self):
+        self.assertEqual(self.lists(), {"stlouis": (True, ARCH), "chicago": (False, "")})
+        self.save(city="chicago", camera="*")
+        self.assertEqual(self.lists(), {"stlouis": (False, ""), "chicago": (True, "*")})
 
     def test_camera_change_is_saved_and_restarts_the_player(self):
         self.assertEqual(self.save(), (302, "/"))
         self.assertEqual(setup.read_settings()["CAMERA"], RIVER)
         self.player.assert_called_once_with("restart")
-        self.assertIn(f'value="stlouis|{RIVER}" selected', self.ask()[1])
+        self.frame.announce.assert_called_once()
+        self.assertEqual(self.lists(), {"stlouis": (True, RIVER), "chicago": (False, "")})
 
     def test_rotation_can_be_chosen(self):
-        self.save(view="chicago|*")
+        self.save(city="chicago", camera="*")
         self.assertEqual(setup.read_settings(), {"CITY": "chicago", "CAMERA": "", "ROTATE": "60"})
 
     def test_page_says_that_the_camera_is_down_and_saving_retries_it(self):
@@ -313,7 +400,7 @@ class PageTest(SetupTest):
         answer = json.loads(self.ask("/status")[1])
         self.assertTrue(answer["wrong"])
         self.assertIn("is down right now", answer["text"])
-        self.save(view=f"stlouis|{ARCH}")
+        self.save(camera=ARCH)
         self.player.assert_called_once_with("restart")
 
     def test_checking_the_status_never_runs_nmcli(self):
@@ -321,8 +408,9 @@ class PageTest(SetupTest):
             self.assertEqual(self.ask("/status")[0], 200)
 
     def test_saving_without_a_change_leaves_the_picture_alone(self):
-        self.save(view=f"stlouis|{ARCH}")
+        self.save(camera=ARCH)
         self.player.assert_not_called()
+        self.frame.announce.assert_not_called()
 
     def test_home_page_has_no_passwords_and_cannot_change_wifi(self):
         body = self.ask()[1] + self.ask("/hotspot", form={})[1]
@@ -340,7 +428,7 @@ class PageTest(SetupTest):
     def test_other_websites_cannot_post_here(self):
         ours = f"127.0.0.1:{self.server.server_port}"
         for path in ("/", "/hotspot"):
-            form = {"view": f"stlouis|{RIVER}"}
+            form = {"city": "stlouis", "camera": RIVER}
             for host, origin in ((ours, "http://evil.example"), (ours, "null"),
                                  ("evil.example", "http://evil.example"),
                                  ("chi.evil.example", None)):
@@ -352,7 +440,7 @@ class PageTest(SetupTest):
     def test_the_frames_own_page_can_post_by_name_or_address(self):
         name = setup.socket.gethostname()
         for host in (f"127.0.0.1:{self.server.server_port}", name, f"{name}.local"):
-            self.assertEqual(self.ask("/", {"view": f"stlouis|{RIVER}"}, host,
+            self.assertEqual(self.ask("/", {"city": "stlouis", "camera": RIVER}, host,
                                       f"http://{host.lower()}")[0], 302, host)
 
     def test_other_names_for_the_frame_lead_to_its_address(self):
@@ -382,7 +470,8 @@ class PageTest(SetupTest):
     def test_bad_input_is_refused(self):
         self.use_hotspot()
         self.frame.networks = {"Home": True}
-        for form in ({"view": "paris|x"}, {"view": "stlouis|x"}, {"wifi": "other", "ssid": ""},
+        for form in ({"city": "paris"}, {"camera": "x"}, {"camera": ""}, {"city": "chicago"},
+                     {"wifi": "other", "ssid": ""},
                      {"wifi": "other", "ssid": "x" * 33}, {"wifi": "other", "ssid": "a\nb"},
                      {"wifi": "ssid:Home"}, {"wifi": "ssid:Home", "password": "short"},
                      {"wifi": "ssid:Home", "password": "line\nbreak"}):

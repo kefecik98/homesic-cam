@@ -16,27 +16,46 @@ can be changed from a phone. All streams are free and need no account.
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)**, Bookworm or
    newer. In its settings, enter your Wi-Fi details and a username, and enable SSH
    with your public key.
-2. Boot the Pi, copy this folder to it, and connect:
+2. Boot the Pi, connect to it, and download this repository:
 
-       scp -r homesic-cam <user>@<pi-address>:
        ssh <user>@<pi-address>
+       sudo apt-get update && sudo apt-get install -y git
+       git clone <this repository's URL> ~/homesic-cam
 
 3. Install for one city, then reboot:
 
-       cd homesic-cam
-       sudo ./install.sh stlouis
+       cd ~/homesic-cam
+       sudo install/install.sh stlouis
        sudo reboot
 
 To rotate through all of the city's cams instead of staying on the first, add
-the seconds to spend on each: `sudo ./install.sh stlouis 60`.
+the seconds to spend on each: `sudo install/install.sh stlouis 60`.
 
 The installer ends by printing the frame's hotspot name and password. Write them
 on a label on the frame. To see them again:
 
     sudo python3 /opt/homesic-cam/homesic_setup.py --label
 
-To update a frame's software and keep its settings, copy the folder over again,
-run `sudo ./install.sh` without a city, and reboot.
+## Update a frame
+
+    cd ~/homesic-cam && git pull && sudo install/install.sh && sudo reboot
+
+Without a city, the installer keeps the frame's city, camera, Wi-Fi and hotspot password.
+
+For a frame in someone else's home, run that in a remote shell from
+<https://connect.raspberrypi.com>. Raspberry Pi Connect still works after the frame moves
+to another Wi-Fi network, as long as it was signed in before. Tell the person you give
+it to, because it lets you open a shell on a device in their home.
+
+## Start over on a Pi
+
+This deletes the software, its settings and the hotspot password, but not the Pi's
+Wi-Fi or SSH keys. Then set the frame up again from step 2. The hotspot gets a new
+password, so its label changes.
+
+    sudo systemctl stop 'homesic-cam*'
+    sudo rm -rf ~/homesic-cam /opt/homesic-cam /etc/homesic-cam /etc/homesic-cam.env \
+        /etc/systemd/system/homesic-cam* /var/cache/homesic-cam
 
 ## Security
 
@@ -46,11 +65,14 @@ run `sudo ./install.sh` without a city, and reboot.
   and leaves them on; add one with `ssh-copy-id` and run it again.
 - blanks the Wi-Fi password, login hash and Raspberry Pi Connect key that Imager
   leaves on the boot partition and in cloud-init's data and log, then searches the card
-  and lists where the Wi-Fi password is still stored. The Pi still needs its Wi-Fi password, so a copy
-  only root can read stays on the card: if a frame is lost, change your Wi-Fi
-  password.
+  and lists where the Wi-Fi password is still stored. The Pi still needs its Wi-Fi
+  password, so a copy only root can read stays on the card: if a frame is lost, change
+  your Wi-Fi password.
 - installs updates daily, except the kernel and firmware, where a power cut could stop
   the Pi from booting. Update those by hand: `sudo apt update && sudo apt full-upgrade`.
+
+The player and the yt-dlp updater can reach the internet but not other devices on the
+home network, and neither runs as root.
 
 The setup page has no HTTPS, because public certificates aren't issued for private
 addresses. So on your home network it handles no passwords, and Wi-Fi is only changed
@@ -60,11 +82,12 @@ change the camera or start the hotspot.
 ## Change the city, camera or Wi-Fi from a phone
 
 **City and camera:** from a phone on the same network as the frame, open
-`http://<hostname>.local` or the Pi's IP address. The page shows what is playing. If
-your camera is down, it says so, and the frame shows another from the same city until
-yours is back. It checks every hour, or when you tap **Save** again.
+`http://<hostname>.local` or the Pi's IP address. Pick the city, then one of its
+cameras, and tap **Save**. If the camera is down, the page and the frame's screen say
+so, and the frame shows another from the same city. Tap **Save** again to retry yours.
+The frame also tries it whenever it reconnects, about every 5 hours.
 
-**Wi-Fi:** on that same page, tap **Start hotspot**. If the frame has no Wi-Fi, such as
+**Wi-Fi:** on that same page, tap **Turn on hotspot**. If the frame has no Wi-Fi, such as
 in a new home, the hotspot starts by itself after about two minutes. Either way, the
 frame's screen shows what to do:
 
@@ -84,9 +107,9 @@ in about two minutes, and again wherever it is next plugged in:
 
 ## Overnight test
 
-    sudo ./overnight-test.sh
+    sudo tests/overnight-test.sh
 
-Records frame rate, temperature, power and errors in `~/overnight.csv` every 10
+Records frame rate, temperature, power and errors in `/var/log/homesic-overnight.csv` every 10
 minutes until the next noon, then removes itself.
 
 ## Troubleshooting

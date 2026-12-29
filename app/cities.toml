@@ -7,7 +7,7 @@
 #                   For a channel with many live streams, use its /streams page
 #                   and set title = "..." to a regex matching one stream's title.
 #
-# After any edit: python3 homesic_cam.py --city all --check
+# After any edit: python3 app/homesic_cam.py --city all --check
 
 [stlouis]
 name = "St. Louis"

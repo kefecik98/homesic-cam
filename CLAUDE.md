@@ -16,28 +16,31 @@ interaction. Cities: `stlouis`, `chicago`.
 
 ## Layout
 
-- `homesic_cam.py`: resolves a source to an HLS URL, runs VLC, watches for
-  stalls, falls back to the next source. Standard library only. Writes what is playing
-  and what is down to `/run/homesic-cam/status.json`, which the setup page shows.
-- `homesic_setup.py`: runs as root. Serves the setup page on port 80, and starts a
-  hotspot (`homesic-<hostname>`, 10.42.0.1) after 90 s offline or when asked to on the
-  page. After 5 minutes without a visit it goes back to the saved Wi-Fi. Its password is in `/etc/homesic-cam/password`.
-- `scrub_imager.py`: run by `install.sh` to blank the credentials Raspberry Pi Imager
-  leaves behind.
-- `cities.toml`: the streams for each city, in order of preference.
-- `install.sh <city> [seconds]`: sets up the Pi, or updates it and keeps its
-  settings if run without a city. Installs to `/opt/homesic-cam`. Settings are in
-  `/etc/homesic-cam/settings.env`: `CITY`, `CAMERA` (a source's name, preferred over the
-  others) and `ROTATE` (0 = stay on the first working cam).
-- `systemd/`: the player service, the setup service, and a weekly yt-dlp update timer.
-- `system/`: settings for the rest of the Pi: SSH keys only, daily package updates
-  (not the kernel or firmware), and low priority for them.
+- `app/`: what runs on the frame. Python standard library only.
+  - `homesic_cam.py`: resolves a source to an HLS URL, runs VLC, watches for stalls,
+    falls back to the next source. Writes what is playing and what is down to
+    `/run/homesic-cam/status.json`, which the setup page shows.
+  - `homesic_setup.py`: runs as root. Serves the setup page on port 80, and starts a
+    hotspot (`homesic-<hostname>`, 10.42.0.1) after 90 s offline or when asked to on the
+    page. After 5 minutes without a visit it goes back to the saved Wi-Fi. Its password
+    is in `/etc/homesic-cam/password`.
+  - `cities.toml`: the streams for each city, in order of preference.
+- `install/`: what sets up the Pi.
+  - `install.sh <city> [seconds]`: installs to `/opt/homesic-cam`, or updates it and
+    keeps its settings if run without a city. Settings are in
+    `/etc/homesic-cam/settings.env`: `CITY`, `CAMERA` (a source's name, preferred over
+    the others) and `ROTATE` (0 = stay on the first working cam).
+  - `scrub_imager.py`: blanks the credentials Raspberry Pi Imager leaves behind.
+  - `systemd/`: the player, the setup service, and a weekly yt-dlp update.
+  - `settings/`: for the rest of the Pi: the player's firewall, SSH keys only, daily
+    package updates (not the kernel or firmware), and low priority for them.
+- `tests/`: the offline tests, and `overnight-test.sh`, which runs on a frame.
 
 ## Commands
 
     python3 -m unittest discover tests            # offline tests
-    python3 homesic_cam.py --city all --check     # are the real streams live?
-    PLAYER=mpv python3 homesic_cam.py --city stlouis   # watch on a desktop
+    python3 app/homesic_cam.py --city all --check     # are the real streams live?
+    PLAYER=mpv python3 app/homesic_cam.py --city stlouis   # watch on a desktop
 
 `--check` and every YouTube source need `yt-dlp` on PATH, or its path in `$YT_DLP`.
 
@@ -60,13 +63,16 @@ interaction. Cities: `stlouis`, `chicago`.
   channel and bandwidth with the stream, so they take turns.
 - Raspberry Pi OS Trixie stores Wi-Fi through netplan (`/etc/netplan/90-NM-*`), and
   Imager leaves copies of the password in `/boot/firmware/network-config`,
-  `/var/lib/cloud` and `/var/log/cloud-init.log`. Change networks with nmcli only; `install.sh` blanks the copies and
-  turns cloud-init off so that it can't bring the old one back.
+  `/var/lib/cloud` and `/var/log/cloud-init.log`. Change networks with nmcli only;
+  `install.sh` blanks the copies and turns cloud-init off so that it can't bring the
+  old one back.
 - Both services are sandboxed in their unit files. A new file, device or privilege
   they need must be allowed there, or it fails only on the Pi. `homesic_setup.py`
   can write only to `/etc/homesic-cam`.
 - Raspbian has no security-only package source, and Debian's default
-  unattended-upgrades rules match nothing on it, hence `system/52homesic-cam`.
+  unattended-upgrades rules match nothing on it, hence `install/settings/52homesic-cam`.
+- yt-dlp and its folder belong to the `homesic-update` user. Never run anything from
+  `/opt/homesic-cam/venv` as root: a bad release could use that to take over the Pi.
 - Never log or raise an nmcli command: it can contain a Wi-Fi password.
 - The Pi has no clock battery, so HTTPS can fail at boot until the time syncs.
   The retry loop covers this.
