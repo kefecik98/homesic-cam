@@ -2,8 +2,9 @@
 Description=Update yt-dlp weekly (YouTube changes break old versions)
 
 [Timer]
-OnCalendar=weekly
-RandomizedDelaySec=1h
+# At night, and done before apt-daily.timer starts at 4:00
+OnCalendar=Mon *-*-* 3:00
+RandomizedDelaySec=20m
 Persistent=true
 
 [Install]

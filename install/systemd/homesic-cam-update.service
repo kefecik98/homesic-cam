@@ -10,6 +10,8 @@ Nice=19
 # able to take over the Pi. --only-binary: never run a package's own install script.
 User=homesic-update
 ExecStart=/opt/homesic-cam/venv/bin/pip install --quiet --no-cache-dir --only-binary :all: --upgrade yt-dlp
+# As in background.conf. +: as root, which is safe as it runs nothing of yt-dlp's.
+ExecStopPost=-+/usr/bin/systemctl --no-block try-restart homesic-cam.service
 ReadWritePaths=/opt/homesic-cam/venv
 InaccessiblePaths=-/boot
 CapabilityBoundingSet=

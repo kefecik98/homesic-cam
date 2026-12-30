@@ -71,11 +71,16 @@ if [[ -d /etc/cloud ]]; then
     fi
 fi
 
-# Automatic updates
+# Keep the Wi-Fi awake
+install -m 644 install/settings/wifi.conf /etc/NetworkManager/conf.d/homesic-cam.conf
+
+# Automatic updates, at night
 install -m 644 install/settings/52homesic-cam /etc/apt/apt.conf.d/
 for unit in apt-daily apt-daily-upgrade; do
     install -D -m 644 install/settings/background.conf \
         /etc/systemd/system/$unit.service.d/homesic-cam.conf
+    install -D -m 644 install/settings/$unit.timer.conf \
+        /etc/systemd/system/$unit.timer.d/homesic-cam.conf
 done
 
 # SSH by key only, unless that would lock you out.

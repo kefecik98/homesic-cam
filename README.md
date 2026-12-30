@@ -78,8 +78,11 @@ password, so its label changes.
   and lists where the Wi-Fi password is still stored. The Pi still needs its Wi-Fi
   password, so a copy only root can read stays on the card: if a frame is lost, change
   your Wi-Fi password.
-- installs updates daily, except the kernel and firmware, where a power cut could stop
-  the Pi from booting. Update those by hand: `sudo apt update && sudo apt full-upgrade`.
+- installs updates daily between 4 and 6 am, or soon after the frame is next turned on.
+  The player restarts after each of the two steps, which takes the picture away for about
+  30 seconds. The kernel and firmware are left out, because a power cut could stop the Pi
+  from booting.
+  Update those by hand: `sudo apt update && sudo apt full-upgrade`.
 
 The player and the yt-dlp updater can reach the internet but not other devices on the
 home network, and neither runs as root.
@@ -129,7 +132,7 @@ every 10 minutes until the next noon, then removes itself.
 
     journalctl -u homesic-cam -f                  # what the frame is doing
     journalctl -u homesic-cam-setup -f            # Wi-Fi, hotspot and setup page
-    sudo systemctl start homesic-cam-update       # update yt-dlp now
+    sudo systemctl start homesic-cam-update       # update yt-dlp now, and restart the player
     YT_DLP=/opt/homesic-cam/venv/bin/yt-dlp \
         python3 /opt/homesic-cam/homesic_cam.py --city all --check
 

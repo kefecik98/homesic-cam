@@ -32,8 +32,9 @@ interaction. Cities: `stlouis`, `chicago`.
     the others) and `ROTATE` (0 = stay on the first working cam).
   - `scrub_imager.py`: blanks the credentials Raspberry Pi Imager leaves behind.
   - `systemd/`: the player, the setup service, and a weekly yt-dlp update.
-  - `settings/`: for the rest of the Pi: the player's firewall, SSH keys only, daily
-    package updates (not the kernel or firmware), and low priority for them.
+  - `settings/`: for the rest of the Pi: the player's firewall, SSH keys only, Wi-Fi power
+    saving off, and daily package updates (not the kernel or firmware) at night, at low
+    priority.
 - `tests/`: the offline tests, and `overnight-test.sh`, which runs on a frame.
 
 ## Commands
@@ -69,6 +70,8 @@ interaction. Cities: `stlouis`, `chicago`.
 - Both services are sandboxed in their unit files. A new file, device or privilege
   they need must be allowed there, or it fails only on the Pi. `homesic_setup.py`
   can write only to `/etc/homesic-cam`.
+- Updates can starve the player, and it may then keep freezing after they end. So they run
+  at night (yt-dlp Mondays at 3, apt at 4 and 5), and each restarts the player when done.
 - Raspbian has no security-only package source, and Debian's default
   unattended-upgrades rules match nothing on it, hence `install/settings/52homesic-cam`.
 - yt-dlp and its folder belong to the `homesic-update` user. Never run anything from
@@ -97,6 +100,12 @@ about 35 s and the frame went back to the first cam an hour later.
 Both frames were installed from GitHub, and the user reports that both work. An earlier
 version was checked in more detail on the Chicago frame: the setup page, changing city
 and camera, and both sandboxes worked, with the picture at 60 fps.
+
+On 2026-12-29 the Chicago frame's picture froze for 2 s every 10 s. Its player had quit and
+restarted during the daily apt check, and that session was freezing an hour after the check
+ended, until the camera was changed. The stream itself had no gaps. Starvation by the check
+is the likely cause, not proven; the night schedule, the restart after updates and Wi-Fi
+power saving off are the response, and are not yet confirmed on a Pi.
 
 Not yet confirmed on a Pi: the hotspot and changing Wi-Fi, the messages about a camera
 that is down, automatic updates, recovery from a Wi-Fi drop, and running for days. The
